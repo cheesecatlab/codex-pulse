@@ -1,0 +1,11 @@
+config.yaml
+data.db*
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.env
+*.log
+auth.json
+widget.json
+*.lnk

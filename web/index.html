@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Codex Pulse · 额度看板</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/utilities.min.css" media="print" onload="this.media='all'">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#152e2b;font:15px/1.6 Inter,"Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header{width:min(1080px,92%);margin:auto}header,.row,.brand,.actions{display:flex;align-items:center;gap:12px}header,.row{justify-content:space-between;flex-wrap:wrap}header{padding:24px 0;border-bottom:1px solid #dbe4e1}.brand{font-size:22px;font-weight:720;letter-spacing:-.7px}.logo{background:#124c40;border-radius:12px;padding:7px;color:#9af5c4;width:39px}
+h1,h2,h3,p{margin:0}h1{font-size:29px;letter-spacing:-1px}h2{font-size:18px}h3{font-size:27px;margin:9px 0}small,.note{font-size:13px;color:#576e68}button,input{font:inherit;border:1px solid #d5e0dd;background:white;color:#20463f;border-radius:10px;padding:8px 14px}button{font-weight:600;font-size:14px;cursor:pointer}button:hover{background:#e7f3ec}button:disabled{opacity:.55;cursor:wait}.primary{background:#125747;color:white;border-color:#125747}.primary:hover{background:#21715d}.link{border:0;color:#14634f;padding:4px 6px;background:transparent}
+.intro{margin:30px 0 19px}.gridbox{display:grid;grid-template-columns:1.25fr 1fr;gap:18px}section,dialog{background:#fff;border:1px solid #dfe7e4;border-radius:20px;padding:25px;box-shadow:0 3px 5px #182a2403;min-width:0}section{overflow-wrap:anywhere}.metric{font-size:47px;font-weight:650;letter-spacing:-2px;line-height:1.25}.meter{height:12px;border-radius:12px;background:#edf2ef;overflow:hidden;margin:12px 0}.meter div{background:#1e9974;height:100%;border-radius:12px}.window{margin-top:19px}.window+.window{padding-top:15px;border-top:1px solid #e7ece9}
+.hero{background:#103f36;color:#fff;position:relative;overflow:hidden;isolation:isolate;min-height:245px}.hero svg{position:absolute;right:-48px;bottom:-30px;width:75%;z-index:-1;opacity:.38}.hero h2{color:#a6efc6;font-size:15px}.hero p{color:#d7ebe4;margin-bottom:14px}.hero b{display:block;max-width:92%;font-weight:500}.tag{display:inline-flex;align-items:center;gap:6px;background:#e9f6ee;color:#156048;padding:4px 10px;border-radius:20px;font-size:12px}.tag:before{content:"";width:7px;height:7px;border-radius:50%;background:#26a576}.warn{color:#945311;font-size:13px;margin-top:10px}.entry{border-top:1px solid #edf0ef;padding:13px 0;margin-top:12px}.entry p{margin:5px 0}.entry small{display:block}.entry button{padding:5px 10px}a{color:#156451;text-decoration:none}a:hover{text-decoration:underline}.sub{margin-top:18px}.empty{margin-top:20px;padding:18px;border-radius:12px;background:#f5f8f7;color:#4b645e;font-size:14px}footer{padding:22px 0 38px;display:flex;gap:10px;flex-wrap:wrap}
+dialog{width:min(415px,92vw);color:inherit}dialog::backdrop{background:#0b282566}label{display:block;margin:15px 0}input{display:block;margin:6px 0;width:100%}.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#173e35;padding:10px 20px;color:white;border-radius:10px;z-index:5}.toast:empty{display:none}
+@media(max-width:740px){.gridbox{grid-template-columns:1fr}section{padding:19px}.intro{margin:18px 0}.brand{font-size:19px}header{padding:15px 0}.metric{font-size:38px}.hero{min-height:205px}.actions{gap:6px}h1{font-size:24px}header .note{display:none}}
+</style></head>
+<body>
+<header><div class="brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 17h6l5-12 6 22 5-13 2 3h4" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg>Codex Pulse</div>
+<div class="actions"><span class="note" id="updated"></span><button id="refresh" class="primary">↻　立即刷新</button></div></header>
+<main><div class="row intro"><h1>额度概览</h1><span class="tag" id="mode">本地运行</span></div>
+<div class="gridbox">
+<section><div class="row"><h2>剩余额度</h2><div><button id="resume" class="link" hidden>恢复自动</button><button class="link" id="edit">手动校准</button></div></div>
+<div id="windows">正在读取…</div><div id="warnings" class="warn"></div><small id="details"></small></section>
+<section class="hero"><svg viewBox="0 0 400 175" aria-hidden="true" id="waves"></svg><h2>✧　今日建议</h2>
+<div id="advice" aria-live="polite"></div></section>
+<section><div class="row"><h2>重置卡台账</h2><button id="add">＋ 记一笔</button></div>
+<div class="row sub"><div><span id="amount" class="metric">0</span> 张可用</div><small id="official"></small></div>
+<div id="cards"></div><details id="past"><summary class="cursor-pointer">历史记录</summary><div id="history"></div></details></section>
+<section><div class="row"><h2>𝕏　重置雷达</h2><small id="checked"></small></div>
+<div class="row sub"><small id="sources"></small><button class="link" id="wechat">微信推送</button></div><div id="rssError" class="warn"></div><div id="events" style="max-height:340px;overflow:auto" tabindex="0" aria-label="动态记录"></div></section>
+</div><footer class="note">Codex Pulse　·　数据保存在本机　·　台账操作仅用于记录</footer>
+</main>
+<dialog id="modal"><form id="form"><h2 id="heading"></h2><div id="inputs"></div>
+<p id="error" role="alert" class="warn"></p><div class="row sub"><button type="button" id="cancel">取消</button><button class="primary">确认保存</button></div></form></dialog>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const $=id=>document.getElementById(id), now=()=>Date.now()/1000
+const fmt=t=>t?new Date(t*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'时间未知'
+const local=t=>new Date(t*1000-new Date(t*1000).getTimezoneOffset()*60000).toISOString().slice(0,16)
+function el(parent,tag,text='',cls=''){
+ const e=document.createElement(tag);e.textContent=text;e.className=cls;parent.append(e);return e
+}
+for(let i=0;i<24;i++){
+ const path=document.createElementNS('http://www.w3.org/2000/svg','path')
+ path.setAttribute('d','M0 '+(155+i)+' Q110 '+(180-i*4)+' 190 '+(116+i*2)+' T400 '+(i*5))
+ path.setAttribute('stroke','#72e4ae');path.setAttribute('fill','none');$('waves').append(path)
+}
+function count(){
+ document.querySelectorAll('[data-end]').forEach(e=>{
+  let s=Math.max(0,Math.ceil(e.dataset.end-now()))
+  e.textContent=s? (s>=86400?Math.floor(s/86400)+'天 ':'')+[Math.floor(s/3600)%24,Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':')+' 后重置':'等待新读数'
+ })
+}
+let data, busy=false
+function render(d){
+ data=d
+ const w=d.windows[0],manual=w?.scope==='manual'
+ $('mode').textContent=(d.plan?'Codex '+d.plan.toUpperCase()+' · ':'')+(manual?'手动模式':w?'本地监控':'等待读数')
+ $('updated').textContent=w?'读数于 '+fmt(w.ts):'尚无读数'
+ $('resume').hidden=!manual
+ $('windows').replaceChildren()
+ if(!w)el($('windows'),'p','暂时没有有效额度。可点击「手动校准」录入剩余百分比和重置时间。','empty')
+ for(const x of d.windows){
+  const box=el($('windows'),'div','','window'),r=el(box,'div','','row')
+  el(r,'span',x.label,'note');el(r,'span',x.remaining_pct.toFixed(1).replace(/\.0$/,'')+'%','metric')
+  const m=el(box,'div','','meter');el(m,'div').style.width=x.remaining_pct+'%'
+  const line=el(box,'div','','row');el(line,'strong').dataset.end=x.reset_at
+  el(line,'small',x.burn_rate_per_hour==null?'消耗速率采样中':x.burn_rate_per_hour.toFixed(2)+'% / 小时')
+  el(box,'small','预计刷新 '+fmt(x.reset_at))
+ }
+ count()
+ $('warnings').textContent=d.usage_errors.join(' · ')
+ $('details').textContent=d.details?'本月 '+d.details.tokens.toLocaleString()+' Tokens · 估算 $'+d.details.cost_usd.toFixed(2):''
+ const a=$('advice'),rec=d.advice;a.replaceChildren()
+ el(a,'h3',rec?.reason.startsWith('正在积累')?'正在采样':rec?.title||'等待额度数据')
+ el(a,'p',rec?(d.windows.length>1?w.label+' · ':'')+rec.reason:'读取或校准额度后，这里会显示使用建议。')
+ el(a,'b',rec?.action||'首次采集后，系统会根据后续变化估算消耗速度。')
+ if(rec?.hours_to_empty!=null&&rec.hours_to_empty<w.hours_to_reset)el(a,'p','预计耗尽 '+fmt(now()+rec.hours_to_empty*3600),'sub')
+ $('amount').textContent=d.available_cards
+ $('official').textContent=d.official_cards==null?'本地记录':'官方可用 '+d.official_cards+' 张 · 建议按官方数量计算'
+ $('cards').replaceChildren();$('history').replaceChildren()
+ for(const c of d.cards){
+  const end=c.used_at?'已使用 '+fmt(c.used_at):c.removed_at?'已移除 '+fmt(c.removed_at):c.expires_at&&c.expires_at<=now()?'已过期':''
+  const row=el($(end?'history':'cards'),'div','','entry row'),info=el(row,'div')
+  el(info,'b',c.source);el(info,'small',(c.expires_at?fmt(c.expires_at)+' 到期':'未填有效期')+' · '+fmt(c.created_at)+' 登记')
+  if(end)el(info,'small',end)
+  else{
+   const controls=el(row,'div','','actions')
+   for(const [op,label] of [['use','记为已用'],['remove','− 移除']])
+    el(controls,'button',label).onclick=()=>openForm('cards/'+c.id+'/'+op,label,'<p>仅修改本地台账，不会操作官方账号。</p>')
+  }
+ }
+ if(!d.available_cards)el($('cards'),'p','暂无可用记录。收到赠卡后，点击「记一笔」登记来源和到期时间。','empty')
+ $('past').hidden=!$('history').children.length
+ $('checked').textContent=d.checked_at?fmt(d.checked_at)+' 检查':'检查中'
+ const preview=d.tibo_reset
+ const upcoming=preview?.at?'预计 '+fmt(preview.at)+preview.suffix+'重置（本地时间）':preview?'有重置预告，具体时间待定':d.radar_errors.length?'预告源未就绪':'暂无重置预告'
+ $('sources').replaceChildren()
+ el($('sources'),'strong','Tibo · '+upcoming)
+ if(preview){
+  const link=el($('sources'),'a','　查看预告 ↗')
+  link.href=preview.link;link.target='_blank';link.rel='noopener noreferrer'
+ }
+ el($('sources'),'div',d.sources.join('　'))
+ $('wechat').textContent=d.wechat?'微信推送已配置':'设置微信推送'
+ $('rssError').textContent=d.radar_errors.join(' · ')
+ const feedKey=JSON.stringify(d.events)
+ if(feedKey===lastFeed)return
+ lastFeed=feedKey
+ const scroll=$('events').scrollTop
+ $('events').replaceChildren()
+ if(!d.events.length)el($('events'),'p',d.radar_errors.length?'暂无缓存动态。请在 config.yaml 中检查订阅地址。':'还没有匹配关键词的动态。','empty')
+ for(const item of d.events){
+  const entry=el($('events'),'div','','entry')
+  const top=el(entry,'div','','row')
+  el(top,'small',item.source+' · '+fmt(item.published))
+  el(top,'strong',item.gift_label,item.gift_label==='赠卡公告'?'tag':item.gift_label.includes('核实')?'warn':'note')
+  if(item.notice)el(entry,'small','重置预告 · 以账号实际刷新为准')
+  el(entry,'p',item.zh||item.title)
+  if(item.gift_label==='赠卡公告')el(entry,'small','请核对适用套餐和个人到账情况。')
+  if(item.zh){
+   const more=el(entry,'details','','note')
+   el(more,'summary','展开英文原文','cursor-pointer')
+   el(more,'p',item.title)
+  }
+  if(/^https?:\/\//i.test(item.link)){
+   const link=el(entry,'a','查看原文 ↗');link.href=item.link;link.target='_blank';link.rel='noopener noreferrer'
+  }
+ }
+ $('events').scrollTop=scroll
+}
+async function request(path,body){
+ const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json','X-Pulse':'1'},body:JSON.stringify(body)}:{})
+ if(!r.ok){const err=await r.json();throw Error(typeof err.detail==='string'?err.detail:'请检查输入内容')}
+ return r.json()
+}
+async function update(path='status',body){
+ if(busy)return
+ busy=true;$('refresh').disabled=true
+ if(path==='refresh')$('refresh').textContent='刷新中…'
+ try{
+  render(await request(path,body));$('toast').textContent=''
+  if(body){$('modal').close();$('inputs').replaceChildren()}
+ }catch(e){$($('modal').open?'error':'toast').textContent=e.message}
+ finally{busy=false;$('refresh').disabled=false;$('refresh').textContent='↻　立即刷新'}
+}
+function openForm(path,title,html){
+ $('heading').textContent=title;$('error').textContent='';$('inputs').innerHTML=html
+ $('form').onsubmit=e=>{
+  e.preventDefault();const body=Object.fromEntries(new FormData(e.target))
+  for(const key of ['reset_at','expires_at'])if(key in body)body[key]=body[key]?Date.parse(body[key])/1000:null
+  update(path,body)
+ }
+ $('modal').showModal()
+}
+$('edit').onclick=()=>{
+ const w=data?.windows[0]
+ openForm('calibrate','手动校准','<label>剩余百分比<input type="number" name="remaining_pct" min="0" max="100" step="any" required></label><label>下次重置时间<input type="datetime-local" name="reset_at" required></label><small>到期后恢复自动采集，也可提前恢复。</small>')
+ $('form').elements.reset_at.value=local(w?.reset_at||now()+18000)
+ $('form').elements.remaining_pct.value=w?.remaining_pct??''
+}
+$('add').onclick=()=>openForm('cards','登记重置卡','<label>来源备注<input name="source" required maxlength="100" placeholder="例如 官方活动"></label><label>数量<input name="quantity" type="number" min="1" max="100" value="1" required></label><label>到期时间（可选）<input name="expires_at" type="datetime-local"></label>')
+$('wechat').onclick=()=>{
+ const enabled=data?.wechat
+ openForm('wechat','个人微信推送','<p class="sub">在 <a href="https://sct.ftqq.com/" target="_blank" rel="noopener noreferrer">Server 酱 Turbo ↗</a> 微信扫码登录，按提示关注服务号并复制 SendKey。</p><label>SendKey<input type="password" name="sendkey" autocomplete="off" placeholder="SCT…" '+(enabled?'':'required')+'></label><small>保存后通过 Server 酱转发新命中的公开帖子和链接。密钥明文保存在本机 config.yaml。'+(enabled?'留空保存将关闭 Server 酱推送。':'')+'</small>')
+}
+$('modal').onclose=()=>$('inputs').replaceChildren()
+$('cancel').onclick=()=>$('modal').close()
+$('resume').onclick=()=>update('resume',{})
+$('refresh').onclick=()=>update('refresh',{})
+let lastFeed
+update();setInterval(count,1000);setInterval(()=>{if(!$('modal').open)update()},10000)
+</script></body></html>

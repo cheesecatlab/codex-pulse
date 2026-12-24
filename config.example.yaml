@@ -1,0 +1,16 @@
+# 复制为 config.yaml 后修改，重启生效。空数组 [] 关闭对应功能。
+interval_minutes: 5
+rss_sources:
+  "Tibo · 公开动态": https://codex-reset.com/api/feed
+  "Tibo · 重置 RSS": https://whenreset.dev/api/reset-feed
+  # "@OpenAI": https://你的RSSHub实例/twitter/user/OpenAI
+keywords: [reset, quota, usage limit, rate limit, 重置, 额度, 限额]
+# Windows 桌面 ["windows://"]，飞书 ["feishu://机器人令牌"]
+# Telegram ["tgram://机器人令牌/聊天ID"]，Discord ["discord://WebhookID/令牌"]
+# 个人微信（Server 酱 Turbo） ["schan://你的SendKey"]
+apprise_urls: []
+# 启用时会执行 npx --yes ccusage@latest codex --json
+ccusage: false
+# 美元，设置后启用 ccusage，并按自然月计算预算
+monthly_budget_usd: null
+offline: false

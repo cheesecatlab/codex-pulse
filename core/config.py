@@ -1,0 +1,33 @@
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import yaml
+from pydantic import BaseModel, Field, ValidationError
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Config(BaseModel):
+    interval_minutes: int = Field(ge=1, le=1440)
+    rss_sources: dict[str, str]
+    keywords: list[str]
+    apprise_urls: list[str]
+    ccusage: bool
+    monthly_budget_usd: float | None = Field(gt=0, allow_inf_nan=False)
+    offline: bool
+
+
+def load():
+    try:
+        defaults = yaml.safe_load((ROOT / "config.example.yaml").read_text("utf-8"))
+        path = ROOT / "config.yaml"
+        if path.exists():
+            defaults.update(yaml.safe_load(path.read_text("utf-8")) or {})
+        cfg = Config(**defaults)
+        for url in cfg.rss_sources.values():
+            parsed = urlsplit(url)
+            if parsed.scheme not in ("https", "http") or not parsed.hostname:
+                raise ValueError
+        return cfg
+    except (OSError, TypeError, ValueError, ValidationError, yaml.YAMLError):
+        raise SystemExit("配置无效，请检查 config.yaml 和模板的格式与字段。") from None

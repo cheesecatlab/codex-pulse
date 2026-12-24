@@ -1,0 +1,107 @@
+# Codex Pulse
+
+个人 Codex 额度看板。使用 Python 3.10+、FastAPI、SQLite 和单页 HTML，无前端构建流程。运行在 127.0.0.1。非 OpenAI 官方产品。
+
+## 功能
+
+- **剩余额度**　读取当前账号返回的主额度窗口，逐项展示剩余百分比、倒计时和速度。手动校准可用于离线测试，到期自动恢复。提前恢复会清除手动样本。
+- **重置卡**　按来源和有效期批量登记。每张卡可以记为已使用或移除，历史保留。过期卡自动排除。应用不会执行官方兑换。
+- **重置雷达**　通过 RSSHub / Nitter 收集关键词动态，区分普通命中和疑似预告，显示发帖时间和原文链接。可通过 Apprise 推送。
+- **今日建议**　结合最近 24 小时同一窗口的读数、重置倒计时、用卡记录和最近 48 小时预告给出建议。无需调用大模型。
+
+## 安装与启动
+
+Windows PowerShell 在项目目录执行（已安装 uv 时）：
+
+```powershell
+uv venv --python 3.12
+uv pip install -r requirements.txt
+.\.venv\Scripts\python.exe main.py
+```
+
+使用系统 Python 和 pip 时：
+
+```sh
+python -m venv .venv
+# macOS / Linux
+source .venv/bin/activate
+# Windows PowerShell 用 .\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python main.py
+```
+
+打开 [本地看板](http://127.0.0.1:8765/)，Ctrl+C 停止服务。保持进程运行才能后台采集。只运行一个进程，不要公开端口。页面从 jsDelivr 加载 Tailwind 工具样式，断网时仍有内联布局。
+
+## Windows 桌面浮窗
+
+首次安装可双击 `start-widget.cmd`，需要已安装 Python 3.10+（带 Tk）或 uv。安装依赖需要网络，安装过程会显示命令窗口。完成后请双击项目目录中的 `Codex Pulse.lnk`，直接打开浮窗。移动项目目录后重新运行安装脚本即可更新快捷方式。
+
+点击「背景」或右键浮窗，选择本地 JPG、PNG 或 BMP 图片。也可按 Ctrl+B。图片居中裁剪并保留原亮度，文字颜色随背景明暗切换。仅在本机 widget.json 中保存路径，原图被移动时使用默认背景。选择「恢复默认背景」即可清除路径。
+
+在已安装依赖的虚拟环境中运行 `pythonw -B widget.py`。浮窗会启动或复用本机看板，每 15 秒读取看板状态，后台采集仍遵循配置间隔。多窗口账号优先展示看板选出的重点额度。时间显示为天数和小时:分钟。
+
+拖动标题或数字即可移动，位置、置顶和收起状态保存在本机 widget.json。点击「看板」或收起后的余量数字可打开网页。Ctrl+M 切换收起，Ctrl+O 打开网页，Esc 或 × 仅关闭浮窗，后台监控继续运行。
+
+## 配置
+
+无需配置即可启动。要自定义，将 config.example.yaml 复制为 config.yaml，修改后重启。缺失字段自动采用模板值。映射与列表整项替换。配置错误时停止启动，避免意外联网。
+
+- **订阅**　先登录 Codex。读取 CODEX_HOME 或 ~/.codex/auth.json 的 tokens.access_token 和可选 account_id，仅向固定的 https://chatgpt.com/backend-api/wham/usage 发起只读查询。凭证过期请在 Codex 中重新登录。此接口可能变化。仅取 rate_limit 中的窗口，不混算专项模型限额。刷新失败时检查读数时间，过期读数会隐藏。
+- **账号同步**　每 15 秒检查当前 Codex 登录身份变化，自动获取接口返回的 plan_type、额度窗口和重置卡 available_count。切换账号后按本地账号标识隔离历史、校准和台账。首次从旧版升级时已有历史归入当时登录的账号。机器本地的数据库和配置仍由同一 Windows 用户共享，不能用于多用户服务器。ccusage 可选明细按本机日志汇总。
+- **账本**　浮窗与建议优先采用官方可用卡数，缺少官方数值才参考本地台账。手工登记不影响官方数量。
+- **费用**　设置 ccusage: true 后，需有 Node.js 和 npx。执行 npx --yes ccusage@latest codex --json，首次可能联网下载并执行 npm 包，60 秒超时。本月费用是本地 Codex 日志的定价估算，不等于账单。纯 API 用户设置 monthly_budget_usd: 30 等正数即可启用，未取得订阅窗口时按本地自然月计算余额。费用预算不计赠卡或重置预告。
+- **离线**　offline: true 停止后端联网和 npx 调用，使用手动校准。要单独禁用雷达，设置 rss_sources: {}。
+
+### RSS 与提醒
+
+模板并行配置 [Tibo 公开消息](https://codex-reset.com/api/feed) 和 [重置 RSS](https://whenreset.dev/api/reset-feed)，按 X 帖子 ID 去重。两者均为第三方来源，可能延迟或遗漏。JSON 源标记过期或抓取超过 2 小时会提示故障。@OpenAI 可通过自选 RSSHub 添加。请勿将以下占位地址直接用于监控。
+
+在看板的「设置微信推送」中打开 [Server 酱 Turbo](https://sct.ftqq.com/)，扫码绑定并在本机填写 SendKey。保存后新命中的公开帖子和链接将通过该服务推送。密钥明文保存在已忽略的 config.yaml 中，保存会重新格式化该文件。留空再次保存可关闭 Server 酱。Windows 使用 python launch.py 启动后台服务并打开看板，重启电脑后需再次启动。
+
+```yaml
+interval_minutes: 5
+rss_sources:
+  "@thsottiaux": https://rss.example.org/twitter/user/thsottiaux
+  "@OpenAI": https://nitter.example.org/OpenAI/rss
+keywords: [reset, quota, usage limit, rate limit, 重置, 额度]
+apprise_urls:
+  - "windows://"
+```
+
+浏览器打开源地址应返回 RSS 或 Atom XML。增加账号时加一行名称和完整订阅地址，删除该行可停用。应用无需 X API Key，上游路由是否可用由实例决定。普通关键词匹配忽略大小写，预告使用中英文时间词和重置词判断。人工核对账号范围与时间，公告不会增加个人余额。切换源后已保存的历史仍保留。
+
+每轮发现新命中即尝试推送。优先通过帖子 ID 去重。超过 48 小时的历史消息只入库，无日期消息不参与决策。推送失败会提示，去重后不会重复补发。默认推送关闭。可按 [Apprise 文档](https://appriseit.com/) 配置 Windows、飞书、Telegram 和 Discord，格式见模板。仅向配置的目标发送公开动态内容和链接。
+
+## 建议计算
+
+每个周期独立计算，样本跨度至少 60 秒。剩余比例上升或刷新时间改变时开始新一段。消耗速度为下降的百分点除以小时数。多窗口优先显示预计最早耗尽的风险。
+
+1. 优先检查是否提前耗尽。有卡则建议耗尽时使用，无卡则建议节省。
+2. 距刷新超过 24 小时，按剩余百分比除以剩余天数分配未来 24 小时预算。预告仅作提示。
+3. 仅在最后 24 小时内且预计刷新时还剩超过 20 个百分点时建议放开用。
+4. 其他情况保持节奏。样本不足时显示采样提示。
+
+在线时会将 Tibo 公开帖子文本提交给 Google 翻译，译文按帖子缓存在本地 SQLite。无法翻译时保留英文，下次采集重试。按原文判定赠卡，疑似消息需核实，公告不自动增加台账。offline 模式不调用在线翻译。
+
+## 本地接口与测试
+
+GET /api/status 和 /api/advice 读取状态与建议。POST 请求须携带 X-Pulse: 1，同源访问。时间戳为 Unix 秒。
+
+| POST 路径 | JSON 参数 |
+| --- | --- |
+| /api/refresh | {} |
+| /api/calibrate | remaining_pct、reset_at |
+| /api/resume | {} |
+| /api/cards | source、可选 quantity 和 expires_at |
+| /api/cards/{id}/use | {} |
+| /api/cards/{id}/remove | {} |
+
+运行 python -m pytest -q。测试通过临时数据库和模拟 RSS 完成，不兑换卡、不发送真实通知。请勿提交个人配置、数据库或凭证。
+
+## 参考与许可
+
+- [CodexBar 的 OAuth 用量读取说明](https://github.com/steipete/CodexBar/blob/main/docs/codex-oauth.md)
+- [ccusage](https://github.com/ccusage/ccusage) · [RSSHub](https://github.com/DIYgod/RSSHub) · [Apprise](https://github.com/caronc/apprise)
+- [官方重置规则](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)
+
+本项目使用 MIT 许可，各依赖遵循各自许可证。
