@@ -32,7 +32,7 @@ def test_poll_dedup(tmp_path,monkeypatch):
     monkeypatch.setattr(x_radar.httpx,"stream",feed)
     send = MagicMock()
     monkeypatch.setattr(x_radar.apprise,"Apprise",send)
-    cfg = SimpleNamespace(rss_sources={"t":"test"}, offline=False, keywords=["reset"], apprise_urls=["mock"])
+    cfg = SimpleNamespace(rss_sources={"t":"test"}, offline=False, interval_minutes=5, keywords=["reset"], apprise_urls=["mock"])
     assert x_radar.poll(cfg) == x_radar.poll(cfg) == []
     send.return_value.notify.assert_called_once()
     with database.connect() as db:
@@ -42,6 +42,81 @@ def test_poll_dedup(tmp_path,monkeypatch):
 def test_invalid_feed():
     with pytest.raises(ValueError):
         list(x_radar.parse(b"<html>login</html>","test",[],100))
+
+
+@pytest.fixture
+def radar(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB", tmp_path/"radar.db")
+    database.init()
+    monkeypatch.setattr(x_radar, "translate_pending", lambda: None)
+    monkeypatch.setattr(x_radar.time, "sleep", lambda seconds: None)
+    return SimpleNamespace(rss_sources={"a":"first","b":"second"}, offline=False,
+                           interval_minutes=5, keywords=["reset"], apprise_urls=[])
+
+
+def test_independent_recovery(radar, monkeypatch):
+    now = int(time.time())
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        if url == "first" and calls.count(url) <= 2:
+            raise x_radar.httpx.ReadTimeout("timeout")
+        return rss("Reset soon", now)
+    monkeypatch.setattr(x_radar, "fetch", fetch)
+    x_radar.poll(radar)
+    h = x_radar.health(radar, now)
+    assert h["radar_state"] == "partial" and h["feeds"][0]["failures"] == 1
+    assert calls.count("first") == 2
+    x_radar.poll(radar, False)
+    assert len(calls) == 3
+    monkeypatch.setattr(x_radar.time, "time", lambda: now+65)
+    x_radar.poll(radar, False)
+    assert calls.count("second") == 1 and len(calls) == 4
+    assert x_radar.health(radar, now+65)["radar_state"] == "online"
+    with database.connect() as db:
+        assert db.execute("SELECT count(*) FROM x_events").fetchone()[0] == 1
+
+
+def test_outage_keeps_success_and_cache(radar, monkeypatch):
+    now = int(time.time())
+    monkeypatch.setattr(x_radar, "fetch", lambda url: rss("Reset soon", now))
+    x_radar.poll(radar)
+    monkeypatch.setattr(x_radar, "fetch", lambda url: b"<html>error</html>")
+    x_radar.poll(radar)
+    database.init()
+    h = x_radar.health(radar, now)
+    assert h["radar_state"] == "offline" and all(f["success"] for f in h["feeds"])
+    with database.connect() as db:
+        assert db.execute("SELECT count(*) FROM x_events").fetchone()[0] == 1
+    radar.offline = True
+    assert x_radar.health(radar, now)["radar_state"] == "disabled"
+
+
+def test_rate_limit_and_transient_server(radar, monkeypatch):
+    now = int(time.time())
+    def http_error(code):
+        return x_radar.httpx.HTTPStatusError("status", request=None,
+            response=x_radar.httpx.Response(code, headers={"Retry-After":"600"} if code==429 else {}))
+    radar.rss_sources = {"a":"first"}
+    fetch = MagicMock(side_effect=[http_error(503),rss("Reset soon",now),http_error(429)])
+    monkeypatch.setattr(x_radar, "fetch", fetch)
+    x_radar.poll(radar)
+    assert x_radar.health(radar,now)["radar_state"] == "online"
+    x_radar.poll(radar)
+    x_radar.poll(radar)
+    assert fetch.call_count == 3
+    assert x_radar.health(radar,now)["feeds"][0]["retry"] >= now+600
+
+
+def test_notify_error_is_not_feed_failure(radar, monkeypatch):
+    radar.apprise_urls=["mock"]
+    monkeypatch.setattr(x_radar,"fetch",lambda url: rss("Reset soon",time.time()))
+    notify = MagicMock()
+    notify.return_value.notify.return_value = False
+    monkeypatch.setattr(x_radar.apprise,"Apprise",notify)
+    assert x_radar.poll(radar)
+    assert x_radar.health(radar,int(time.time()))["radar_state"] == "online"
+    notify.return_value.notify.assert_called_once()
 
 
 @pytest.mark.parametrize("text,label", [

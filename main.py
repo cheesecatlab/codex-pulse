@@ -13,11 +13,11 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from collectors import codex_usage, x_radar
 from core import advisor, database
-from core.config import ROOT, load
+from core.config import DATA, ROOT, load
 
 cfg = load()
 usage_lock, radar_lock = Lock(), Lock()
-status = {"usage_errors": ["正在采集"], "radar_errors": ["正在检查订阅"], "details": None}
+status = {"usage_errors": ["正在采集"], "notification_errors": [], "details": None}
 
 
 def account():
@@ -39,11 +39,13 @@ def refresh_usage():
         usage_lock.release()
 
 
-def refresh_radar():
+def refresh_radar(force=True):
     if not radar_lock.acquire(False):
         return
     try:
-        status.update(radar_errors=x_radar.poll(cfg), checked_at=int(time.time()))
+        issues = x_radar.poll(cfg, force)
+        if issues or force:
+            status["notification_errors"] = issues
     finally:
         radar_lock.release()
 
@@ -58,9 +60,10 @@ async def lifespan(app):
     database.init(account())
     scheduler = BackgroundScheduler()
     scheduler.add_job(sync_login, "interval", seconds=15, max_instances=1)
-    for job in (refresh_usage, refresh_radar):
-        scheduler.add_job(job, "interval", minutes=cfg.interval_minutes,
-                          next_run_time=datetime.now(), coalesce=True, max_instances=1)
+    scheduler.add_job(refresh_usage, "interval", minutes=cfg.interval_minutes,
+                      next_run_time=datetime.now(), coalesce=True, max_instances=1)
+    scheduler.add_job(refresh_radar, "interval", seconds=15, args=[False],
+                      next_run_time=datetime.now(), coalesce=True, max_instances=1)
     scheduler.start()
     yield
     scheduler.shutdown(wait=False)
@@ -93,6 +96,7 @@ def state():
     now = int(time.time())
     owner = account()
     public = status.copy()
+    public.update(x_radar.health(cfg, now))
     if public.pop("owner", None) != owner:
         public.update(plan=None, details=None, usage_errors=["正在同步当前账号，可点击立即刷新"])
     with database.connect() as db:
@@ -102,8 +106,8 @@ def state():
         events = [dict(r) for r in db.execute("SELECT * FROM x_events ORDER BY published DESC LIMIT 30")]
         for event in events:
             event["gift_label"] = x_radar.gift_label(event["title"])
-        upcoming = x_radar.next_reset(events, now)
-        notice = bool(upcoming)
+        upcoming = x_radar.next_reset(events, now) if public["radar_state"] != "disabled" else None
+        notice = bool(upcoming) and public["radar_state"] in ("online", "partial")
         # 校准覆盖自动窗口，超时后自动恢复。自动读数仍在后台更新。
         manual = db.execute("""SELECT * FROM snapshots WHERE scope='manual' AND owner=?
                             ORDER BY id DESC LIMIT 1""", (owner,)).fetchone()
@@ -156,7 +160,7 @@ def wechat(body: dict):
         if not x_radar.apprise.Apprise().add(url):
             raise HTTPException(422, "密钥格式无效")
         urls.append(url)
-    path = ROOT / "config.yaml"
+    path = DATA / "config.yaml"
     try:
         config = (yaml.safe_load(path.read_text("utf-8")) or {}) if path.exists() else {}
         config["apprise_urls"] = urls
@@ -228,4 +232,5 @@ def record(card_id: int, action: str):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8765, access_log=False)
+    from launch import port
+    uvicorn.run(app, host="127.0.0.1", port=port, access_log=False)

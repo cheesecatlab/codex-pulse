@@ -1,3 +1,5 @@
+import os
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -5,6 +7,10 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError
 
 ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT
+if getattr(sys, "frozen", False):
+    DATA = Path(os.environ["LOCALAPPDATA"]) / "CodexPulse"
+    DATA.mkdir(parents=True, exist_ok=True)
 
 
 class Config(BaseModel):
@@ -20,7 +26,7 @@ class Config(BaseModel):
 def load():
     try:
         defaults = yaml.safe_load((ROOT / "config.example.yaml").read_text("utf-8"))
-        path = ROOT / "config.yaml"
+        path = DATA / "config.yaml"
         if path.exists():
             defaults.update(yaml.safe_load(path.read_text("utf-8")) or {})
         cfg = Config(**defaults)

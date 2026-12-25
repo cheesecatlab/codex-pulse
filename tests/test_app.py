@@ -66,7 +66,7 @@ def test_account_switch(tmp_path, monkeypatch):
 
 
 def test_wechat_settings(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "ROOT", tmp_path)
+    monkeypatch.setattr(main, "DATA", tmp_path)
     monkeypatch.setattr(database, "DB", tmp_path / "test.db")
     monkeypatch.setattr(main.cfg, "offline", True)
     monkeypatch.setattr(main.cfg, "apprise_urls", ["windows://"])

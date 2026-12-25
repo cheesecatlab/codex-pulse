@@ -11,7 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox
 
 # 直接运行图形版解释器时，仍从项目虚拟环境加载依赖。
-if sys.prefix == sys.base_prefix:
+if not getattr(sys, "frozen", False) and sys.prefix == sys.base_prefix:
     packages = Path(__file__).resolve().parent / ".venv" / "Lib" / "site-packages"
     if packages.is_dir():
         site.addsitedir(str(packages))
@@ -23,9 +23,12 @@ import win32api
 import win32gui
 
 import launch
+from core.config import DATA
 
 TITLE = "Codex Pulse · 桌面浮窗"
-PREFS = Path(__file__).with_name("widget.json")
+if launch.port != 8765:
+    TITLE += f" ({launch.port})"
+PREFS = DATA / "widget.json"
 BG, FG, MINT, MUTED = "#103c34", "#f5fff9", "#88efba", "#bad6cd"
 
 
@@ -232,7 +235,16 @@ class Widget:
     def render(self):
         d = self.data
         preview = d.get("tibo_reset")
-        hint = "暂无重置预告" if not d.get("radar_errors") else "预告源未就绪"
+        radar = d.get("radar_state", "checking")
+        hint = {"online": "暂无重置预告", "checking": "正在同步",
+                "partial": "部分来源可用，自动重试中",
+                "disabled": "监控已关闭", "offline": "连接中断，自动重试中"}[radar]
+        if radar == "partial" and any(f["name"] == "Tibo · 公开动态" and f["error"] for f in d["feeds"]):
+            hint = "仅有重置记录，预告源重试中"
+        if radar == "offline":
+            last = max((f["success"] or 0 for f in d["feeds"]), default=0)
+            if last:
+                hint = "重试中 · 上次成功 " + time.strftime("%m/%d %H:%M", time.localtime(last))
         if not d:
             hint = "正在连接看板"
         if preview:
@@ -240,6 +252,8 @@ class Widget:
             if preview["at"]:
                 when = time.strftime("%m/%d %H:%M", time.localtime(preview["at"]))
                 hint = f"预计 {when}{preview['suffix']}重置"
+            if radar != "online":
+                hint = "缓存 · " + hint
         p = self.px
         canvas = self.canvas
         canvas.delete("all")
@@ -308,5 +322,7 @@ if __name__ == "__main__":
         try:
             widget = Widget(root)
             root.mainloop()
+            if launch.server is not None:
+                launch.server.should_exit = True
         except Exception as error:
             messagebox.showerror("Codex Pulse", str(error))

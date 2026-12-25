@@ -91,24 +91,28 @@ function render(d){
  }
  if(!d.available_cards)el($('cards'),'p','暂无可用记录。收到赠卡后，点击「记一笔」登记来源和到期时间。','empty')
  $('past').hidden=!$('history').children.length
- $('checked').textContent=d.checked_at?fmt(d.checked_at)+' 检查':'检查中'
+ $('checked').textContent=d.radar_state==='disabled'?'已关闭':d.checked_at?fmt(d.checked_at)+' 检查':'检查中'
  const preview=d.tibo_reset
- const upcoming=preview?.at?'预计 '+fmt(preview.at)+preview.suffix+'重置（本地时间）':preview?'有重置预告，具体时间待定':d.radar_errors.length?'预告源未就绪':'暂无重置预告'
+ const radarText={online:'暂无重置预告',checking:'正在同步',partial:'部分来源可用，正在自动重试',offline:'连接中断，正在自动重试',disabled:'监控已关闭'}
+ const upcoming=preview?(d.radar_state==='online'?'':'缓存 · ')+(preview.at?'预计 '+fmt(preview.at)+preview.suffix+'重置（本地时间）':'有重置预告，具体时间待定'):radarText[d.radar_state]
  $('sources').replaceChildren()
  el($('sources'),'strong','Tibo · '+upcoming)
  if(preview){
   const link=el($('sources'),'a','　查看预告 ↗')
   link.href=preview.link;link.target='_blank';link.rel='noopener noreferrer'
  }
- el($('sources'),'div',d.sources.join('　'))
+ for(const f of d.feeds||[]){
+  const last=f.success?'上次成功 '+fmt(f.success):'尚未同步'
+  el($('sources'),'div',f.name+' · '+last+(f.error?' · '+f.error+(f.retry?' · '+fmt(f.retry)+' 后重试':''):''))
+ }
  $('wechat').textContent=d.wechat?'微信推送已配置':'设置微信推送'
- $('rssError').textContent=d.radar_errors.join(' · ')
+ $('rssError').textContent=(d.notification_errors||[]).join(' · ')
  const feedKey=JSON.stringify(d.events)
  if(feedKey===lastFeed)return
  lastFeed=feedKey
  const scroll=$('events').scrollTop
  $('events').replaceChildren()
- if(!d.events.length)el($('events'),'p',d.radar_errors.length?'暂无缓存动态。请在 config.yaml 中检查订阅地址。':'还没有匹配关键词的动态。','empty')
+ if(!d.events.length)el($('events'),'p',d.radar_state==='offline'?'暂无缓存动态，网络恢复后将自动同步。':'还没有匹配关键词的动态。','empty')
  for(const item of d.events){
   const entry=el($('events'),'div','','entry')
   const top=el(entry,'div','','row')

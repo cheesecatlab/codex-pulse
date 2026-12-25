@@ -11,6 +11,14 @@
 
 ## 安装与启动
 
+### Windows 64 位安装包
+
+下载 [Windows x64 安装包](https://github.com/cheesecatlab/codex-pulse/releases/latest)，双击 Codex-Pulse-0.1.1-x64.msi 安装，随后从桌面或开始菜单打开「Codex Pulse Desktop」。升级前先关闭旧版浮窗。程序内置 Python 运行环境，安装在当前用户目录，并在登录 Windows 时启动。首次运行可能需要等待几秒。可选的 ccusage 费用明细仍需 Node.js。
+
+安装版的配置、台账和背景路径存放在 `%LOCALAPPDATA%\CodexPulse`，与源码目录独立。在 Windows「已安装的应用」中卸载后保留这些个人数据。安装版关闭浮窗会停止其内置服务。不要同时运行源码版与安装版，共用的端口和浮窗名称可能导致复用已运行的实例。
+
+### 源码运行
+
 Windows PowerShell 在项目目录执行（已安装 uv 时）：
 
 ```powershell
@@ -53,6 +61,10 @@ python main.py
 - **离线**　offline: true 停止后端联网和 npx 调用，使用手动校准。要单独禁用雷达，设置 rss_sources: {}。
 
 ### RSS 与提醒
+
+默认每 5 分钟并行查询两条来源。公开动态用于查找预告，重置 RSS 主要用于补充重置记录。看板逐条显示最近成功检查时间（不是最近发帖时间）、错误类型和下次重试时间。单源异常时保留另一条来源；全部断开时仍可查看本地缓存，历史预告不计入当期建议。推送失败和订阅故障分开显示。
+
+网络超时或临时服务端错误会在 1 秒后再试一次。持续故障按 1、2、4、8、15 分钟逐步退避，服务端指定的更长 Retry-After 优先。后台每 15 秒检查哪些来源到期，只向到期的来源发请求。退避状态保存在 SQLite，重启后保留。第三方服务没有可用性保证。
 
 模板并行配置 [Tibo 公开消息](https://codex-reset.com/api/feed) 和 [重置 RSS](https://whenreset.dev/api/reset-feed)，按 X 帖子 ID 去重。两者均为第三方来源，可能延迟或遗漏。JSON 源标记过期或抓取超过 2 小时会提示故障。@OpenAI 可通过自选 RSSHub 添加。请勿将以下占位地址直接用于监控。
 
@@ -99,6 +111,8 @@ GET /api/status 和 /api/advice 读取状态与建议。POST 请求须携带 X-P
 运行 python -m pytest -q。测试通过临时数据库和模拟 RSS 完成，不兑换卡、不发送真实通知。请勿提交个人配置、数据库或凭证。
 
 ## 参考与许可
+
+在 Windows x64 的 Python 3.12 虚拟环境中安装 requirements.txt 和 PyInstaller 6.22.3 后，运行 `python build_windows.py 路径`，即可在指定目录生成 MSI。构建时只打包程序、网页、配置模板和运行依赖。发布新版本需更新 build_windows.py 的 VERSION 和 PRODUCT，保留 UPGRADE。
 
 - [CodexBar 的 OAuth 用量读取说明](https://github.com/steipete/CodexBar/blob/main/docs/codex-oauth.md)
 - [ccusage](https://github.com/ccusage/ccusage) · [RSSHub](https://github.com/DIYgod/RSSHub) · [Apprise](https://github.com/caronc/apprise)

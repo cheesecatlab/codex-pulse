@@ -1,9 +1,9 @@
 import sqlite3
 from contextlib import closing, contextmanager
 
-from core.config import ROOT
+from core.config import DATA
 
-DB = ROOT / "data.db"
+DB = DATA / "data.db"
 
 
 @contextmanager
@@ -26,6 +26,10 @@ def init(owner="local"):
           official_cards INTEGER
         );
         CREATE INDEX IF NOT EXISTS history ON snapshots(scope,ts);
+        CREATE TABLE IF NOT EXISTS feed_health (
+          key TEXT PRIMARY KEY, checked INTEGER NOT NULL, success INTEGER,
+          failures INTEGER NOT NULL, retry INTEGER NOT NULL, error TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS x_events (
           id TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, link TEXT,
           published INTEGER NOT NULL, notice INTEGER NOT NULL

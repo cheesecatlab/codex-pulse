@@ -1,13 +1,17 @@
 """Windows 双击入口。等待本机看板实际就绪，并避免重复启动。"""
 import subprocess
+import os
+from threading import Thread
 import sys
 import time
 import webbrowser
 from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
-url = "http://127.0.0.1:8765/"
+port = int(os.environ.get("CODEX_PULSE_PORT", "8765"))
+url = f"http://127.0.0.1:{port}/"
 opener = build_opener(ProxyHandler({}))
+server = None
 
 
 def ready():
@@ -19,6 +23,22 @@ def ready():
 
 
 def ensure_service():
+    global server
+    if getattr(sys, "frozen", False):
+        import uvicorn
+        from main import app
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
+                                log_config=None, access_log=False, loop="asyncio",
+                                http="h11", ws="none", lifespan="on"))
+        worker = Thread(target=server.run, daemon=True)
+        worker.start()
+        for _ in range(80):
+            if server.started:
+                return
+            if not worker.is_alive():
+                break
+            time.sleep(.25)
+        raise RuntimeError("Dashboard failed to start")
     if not ready():
         python = Path(sys.executable)
         venv_python = Path(__file__).resolve().parent / ".venv" / "Scripts" / "python.exe"

@@ -4,10 +4,10 @@ import html
 import json
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from email.utils import parsedate_to_datetime
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-from urllib.parse import urlsplit
 
 import apprise
 import feedparser
@@ -114,19 +114,26 @@ def posts(raw, now):
     if raw.lstrip().startswith(b"{"):
         feed = json.loads(raw)
         fetched = datetime.fromisoformat(feed["fetched_at"].replace("Z", "+00:00")).timestamp()
-        if (feed["profile"]["handle"] != "thsottiaux" or feed.get("stale")
-                or not -300 <= now - fetched <= 7200):
-            raise ValueError("Tibo feed stale or wrong account")
+        if feed["profile"]["handle"] != "thsottiaux":
+            raise ValueError("account")
+        if feed.get("stale") or not -300 <= now - fetched <= 7200:
+            raise ValueError("stale")
         for post in feed["tweets"]:
-            url = post["url"]
+            if not isinstance(post, dict) or not isinstance(post.get("text"), str):
+                continue
+            url = str(post.get("url", ""))
             if not re.fullmatch(r"https://x\.com/thsottiaux/status/[0-9]+", url):
                 continue
-            stamp = datetime.fromisoformat(post["at"].replace("Z", "+00:00"))
-            yield post["text"], url, int(stamp.timestamp()), url
+            try:
+                stamp = datetime.fromisoformat(str(post.get("at", "")).replace("Z", "+00:00"))
+                published = int(stamp.timestamp())
+            except (ValueError, OSError, OverflowError):
+                continue
+            yield post["text"], url, published, url
         return
     # Only bytes go to feedparser: never let a response become a path or URL.
     feed = feedparser.parse(raw)
-    if not feed.version or (feed.bozo and not feed.entries):
+    if not feed.version or not feed.entries:
         raise ValueError("RSS")
     for item in feed.entries:
         title, summary = item.get("title", ""), item.get("summary", "")
@@ -139,12 +146,14 @@ def posts(raw, now):
 
 
 def parse(raw, source, keywords, now):
+    usable = False
     for text, link, published, guid in posts(raw, now):
+        if not text.strip() or published > now + 300:
+            continue
+        usable = True
         if not any(k.strip() and k.strip().casefold() in text.casefold() for k in keywords):
             continue
-        if published > now + 300:
-            continue
-        if urlsplit(link).scheme not in ("http", "https"):
+        if not link.lower().startswith(("http://", "https://")):
             link = ""
         post = re.search(r"/status/(\d+)", link)
         key = post[1] if post else guid or link or text
@@ -152,6 +161,8 @@ def parse(raw, source, keywords, now):
         notice = bool(RESET.search(text) and PREVIEW.search(text) and not EXCLUDE.search(text)
                       and "?" not in text and "？" not in text)
         yield uid, source, text[:3000], link, published, int(notice)
+    if not usable:
+        raise ValueError("empty")
 
 
 def ingest(raw, source, cfg, now):
@@ -164,40 +175,125 @@ def ingest(raw, source, cfg, now):
     return new
 
 
-def poll(cfg):
+def feed_key(url):
+    # 私有订阅 URL 可能包含令牌，诊断记录仅保存摘要。
+    return hashlib.sha256(url.encode()).hexdigest()
+
+
+def health(cfg, now):
     if cfg.offline or not cfg.rss_sources:
-        return ["雷达已关闭"]
-    errors = []
-    for source, url in cfg.rss_sources.items():
+        return {"radar_state": "disabled", "feeds": [], "radar_errors": [], "checked_at": None}
+    feeds = []
+    with connect() as db:
+        for name, url in cfg.rss_sources.items():
+            row = db.execute("SELECT * FROM feed_health WHERE key=?", (feed_key(url),)).fetchone()
+            item = dict(name=name, checked=None, success=None, retry=0, error="", failures=0)
+            if row:
+                item.update(dict(row))
+                item.pop("key")
+                if not item["error"] and now - item["checked"] > cfg.interval_minutes*60 + 120:
+                    item["error"] = "等待重新检查"
+            feeds.append(item)
+    good = [f for f in feeds if f["checked"] and not f["error"]]
+    if len(good) == len(feeds):
+        state = "online"
+    elif good:
+        state = "partial"
+    elif any(not f["checked"] for f in feeds):
+        state = "checking"
+    else:
+        state = "offline"
+    return dict(radar_state=state, feeds=feeds, checked_at=max(f["checked"] or 0 for f in feeds),
+                radar_errors=[f"{f['name']} · {f['error']}" for f in feeds if f["error"]])
+
+
+def retry_delay(header, now):
+    try:
+        return int(header) if header.isdigit() else int(parsedate_to_datetime(header).timestamp()-now)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return 0
+
+
+def fetch(url):
+    with httpx.stream("GET", url, follow_redirects=True, timeout=8) as response:
+        response.raise_for_status()
+        raw = bytearray()
+        start = time.monotonic()
+        for chunk in response.iter_bytes():
+            if time.monotonic() - start > 15:
+                raise httpx.ReadTimeout("feed timeout")
+            raw.extend(chunk)
+            if len(raw) > 2_000_000:
+                raise ValueError("large")
+        return bytes(raw)
+
+
+def check_source(source, url, cfg, failures):
+    error, delay, new = "", 0, []
+    for attempt in range(2):
         try:
-            with httpx.stream("GET", url, follow_redirects=True, timeout=8) as response:
-                response.raise_for_status()
-                raw = bytearray()
-                for chunk in response.iter_bytes():
-                    raw.extend(chunk)
-                    if len(raw) > 2_000_000:
-                        raise ValueError
-            new = ingest(bytes(raw), source, cfg, int(time.time()))
+            new = ingest(fetch(url), source, cfg, int(time.time()))
+            error = ""
+            break
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            error = f"HTTP {code}"
+            delay = retry_delay(exc.response.headers.get("Retry-After", ""), time.time())
+            if delay > 0 or code not in (408, 500, 502, 503, 504):
+                break
+        except httpx.TimeoutException:
+            error = "连接超时"
+        except httpx.TransportError:
+            error = "网络连接失败"
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError, httpx.HTTPError) as exc:
+            error = {"stale":"上游缓存过期", "account":"账号不符", "empty":"内容为空",
+                     "large":"响应过大"}.get(str(exc), "订阅格式异常")
+            break
+        if not attempt:
+            time.sleep(1)
+    now = int(time.time())
+    failures = failures+1 if error else 0
+    # 失败来源单独退避，不拖慢正常来源，不提前重试限流请求。
+    retry = now + max(delay, min(60 * 2**min(failures-1, 4), 900)) if error else 0
+    with connect() as db:
+        db.execute("""INSERT INTO feed_health VALUES(?,?,?,?,?,?)
+            ON CONFLICT(key) DO UPDATE SET checked=excluded.checked,
+            success=COALESCE(excluded.success,feed_health.success), failures=excluded.failures,
+            retry=excluded.retry, error=excluded.error""",
+            (feed_key(url), now, None if error else now, failures, retry, error))
+    return new
+
+
+def poll(cfg, force=True):
+    now = int(time.time())
+    feeds = health(cfg, now)["feeds"]
+    due = [f for f in feeds if (now >= f["retry"] if f["retry"] else
+            force or not f["checked"] or now-f["checked"] >= cfg.interval_minutes*60)]
+    if not due:
+        return []
+    errors, fresh = [], []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = [pool.submit(check_source, f["name"], cfg.rss_sources[f["name"]], cfg,
+                            f["failures"]) for f in due]
+        for future in as_completed(jobs):
+            fresh.extend(future.result())
+    if fresh or any(not f["error"] for f in health(cfg, int(time.time()))["feeds"]):
+        translate_pending()
+    if fresh and cfg.apprise_urls:
+        try:
+            notifier = apprise.Apprise()
+            if not notifier.add(cfg.apprise_urls):
+                raise ValueError
+            for uid, source, text, link, published, _ in fresh:
+                with connect() as db:
+                    zh = db.execute("SELECT zh FROM x_events WHERE id=?", (uid,)).fetchone()[0]
+                upcoming = next_reset([dict(link=link, title=text, published=published)], int(time.time()))
+                body = zh or text
+                if upcoming and upcoming["at"]:
+                    local = datetime.fromtimestamp(upcoming["at"]).strftime("%m/%d %H:%M")
+                    body = f"Tibo 重置预告（电脑本地时间）{local}{upcoming['suffix']}\n" + body
+                if not notifier.notify(title=source + " · " + gift_label(text), body=body + "\n" + link):
+                    errors.append(source + " 推送失败")
         except Exception:
-            errors.append(source + " 源不可用")
-            continue
-        if new or source == next(iter(cfg.rss_sources)):
-            translate_pending()
-        if new and cfg.apprise_urls:
-            try:
-                notifier = apprise.Apprise()
-                if not notifier.add(cfg.apprise_urls):
-                    raise ValueError
-                for uid, _, text, link, published, _ in new:
-                    with connect() as db:
-                        zh = db.execute("SELECT zh FROM x_events WHERE id=?", (uid,)).fetchone()[0]
-                    upcoming = next_reset([dict(link=link, title=text, published=published)], int(time.time()))
-                    body = zh or text
-                    if upcoming and upcoming["at"]:
-                        local = datetime.fromtimestamp(upcoming["at"]).strftime("%m/%d %H:%M")
-                        body = f"Tibo 重置预告（电脑本地时间）{local}{upcoming['suffix']}\n" + body
-                    if not notifier.notify(title=source + " · " + gift_label(text), body=body + "\n" + link):
-                        raise ValueError
-            except Exception:
-                errors.append(source + " 推送失败")
+            errors.append("推送失败，请检查通知设置")
     return errors
