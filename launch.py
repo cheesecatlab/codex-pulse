@@ -22,9 +22,9 @@ def ready():
         return False
 
 
-def ensure_service():
+def ensure_service(*, embedded=False):
     global server
-    if getattr(sys, "frozen", False):
+    if embedded or getattr(sys, "frozen", False):
         import uvicorn
         from main import app
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
