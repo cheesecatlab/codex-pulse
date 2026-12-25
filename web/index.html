@@ -19,7 +19,10 @@ dialog{width:min(415px,92vw);color:inherit}dialog::backdrop{background:#0b282566
 <main><div class="row intro"><h1>额度概览</h1><span class="tag" id="mode">本地运行</span></div>
 <div class="gridbox">
 <section><div class="row"><h2>剩余额度</h2><div><button id="resume" class="link" hidden>恢复自动</button><button class="link" id="edit">手动校准</button></div></div>
-<div id="windows">正在读取…</div><div id="warnings" class="warn"></div><small id="details"></small></section>
+<div id="signIn" hidden><p id="loginMessage" role="status"></p>
+<button id="login" class="primary">登录 Codex ↗</button>
+<small>在官方页面完成登录后，浮窗会自动更新。此操作会登录本机 Codex。</small></div>
+<div id="windows">正在读取…</div><small id="planNote"></small><div id="warnings" class="warn"></div><small id="details"></small></section>
 <section class="hero"><svg viewBox="0 0 400 175" aria-hidden="true" id="waves"></svg><h2>✧　今日建议</h2>
 <div id="advice" aria-live="polite"></div></section>
 <section><div class="row"><h2>重置卡台账</h2><button id="add">＋ 记一笔</button></div>
@@ -54,29 +57,40 @@ let data, busy=false
 function render(d){
  data=d
  const w=d.windows[0],manual=w?.scope==='manual'
- $('mode').textContent=(d.plan?'Codex '+d.plan.toUpperCase()+' · ':'')+(manual?'手动模式':w?'本地监控':'等待读数')
- $('updated').textContent=w?'读数于 '+fmt(w.ts):'尚无读数'
+ $('mode').textContent=d.login&&!w?'等待连接 Codex':(d.plan?'Codex '+d.plan.toUpperCase()+' · ':'')+(manual?'手动模式':w?'本地监控':'等待读数')
+ $('updated').textContent=w?(d.stale?'缓存读数于 ':'读数于 ')+fmt(w.ts):'尚无读数'
  $('resume').hidden=!manual
+ const login=d.login
+ $('signIn').hidden=!login
+ if(login){
+  $('loginMessage').textContent=!login.supported?'请先安装官方 Codex CLI 并登录':
+   login.message==='请在看板查看登录帮助'?'已登录，但暂时读不到本机凭证。系统钥匙串模式暂不支持，可先手动校准。':login.message
+  $('login').disabled=login.busy||!login.supported
+  $('login').textContent=login.busy?'等待登录…':login.download?'下载官方组件（约 140 MB）并登录':'登录 Codex ↗'
+ }
  $('windows').replaceChildren()
- if(!w)el($('windows'),'p','暂时没有有效额度。可点击「手动校准」录入剩余百分比和重置时间。','empty')
+ if(!w&&!login)el($('windows'),'p','暂时没有有效额度。可点击「手动校准」录入剩余百分比和重置时间。','empty')
  for(const x of d.windows){
   const box=el($('windows'),'div','','window'),r=el(box,'div','','row')
-  el(r,'span',x.label,'note');el(r,'span',x.remaining_pct.toFixed(1).replace(/\.0$/,'')+'%','metric')
+  el(r,'span',x.label,'note');el(r,'span',x.remaining_pct>0&&x.remaining_pct<0.1?'<0.1%':x.remaining_pct.toFixed(1).replace(/\.0$/,'')+'%','metric')
   const m=el(box,'div','','meter');el(m,'div').style.width=x.remaining_pct+'%'
   const line=el(box,'div','','row');el(line,'strong').dataset.end=x.reset_at
   el(line,'small',x.burn_rate_per_hour==null?'消耗速率采样中':x.burn_rate_per_hour.toFixed(2)+'% / 小时')
   el(box,'small','预计刷新 '+fmt(x.reset_at))
+  if(d.windows.length>1 && x.advice.daily_budget_pct!=null)
+   el(box,'small','该窗口未来 24 小时参考用量 '+x.advice.daily_budget_pct.toFixed(1)+' 个百分点')
  }
  count()
- $('warnings').textContent=d.usage_errors.join(' · ')
+ $('planNote').textContent=d.plan_note||''
+ $('warnings').textContent=[...(login&&!w?[]:d.usage_errors),d.missing_window].filter(Boolean).join(' · ')
  $('details').textContent=d.details?'本月 '+d.details.tokens.toLocaleString()+' Tokens · 估算 $'+d.details.cost_usd.toFixed(2):''
  const a=$('advice'),rec=d.advice;a.replaceChildren()
- el(a,'h3',rec?.reason.startsWith('正在积累')?'正在采样':rec?.title||'等待额度数据')
- el(a,'p',rec?(d.windows.length>1?w.label+' · ':'')+rec.reason:'读取或校准额度后，这里会显示使用建议。')
+ el(a,'h3',login&&!w?'登录后自动为你规划':rec?.reason.startsWith('正在积累')?'正在采样':rec?.title||'等待额度数据')
+ el(a,'p',rec?(d.windows.length>1?w.label+' · ':'')+rec.reason:login?'完成官方登录后回到这里即可，无需填写密钥。':'读取或校准额度后，这里会显示使用建议。')
  el(a,'b',rec?.action||'首次采集后，系统会根据后续变化估算消耗速度。')
- if(rec?.hours_to_empty!=null&&rec.hours_to_empty<w.hours_to_reset)el(a,'p','预计耗尽 '+fmt(now()+rec.hours_to_empty*3600),'sub')
- $('amount').textContent=d.available_cards
- $('official').textContent=d.official_cards==null?'本地记录':'官方可用 '+d.official_cards+' 张 · 建议按官方数量计算'
+ if(rec?.hours_to_empty>0&&rec.hours_to_empty<w.hours_to_reset)el(a,'p','预计耗尽 '+fmt(now()+rec.hours_to_empty*3600),'sub')
+ $('amount').textContent=d.official_cards??d.available_cards
+ $('official').textContent=d.official_cards==null?'本地记录':(d.stale?'上次官方读数':'官方可用')+' · 本地台账另记 '+d.available_cards+' 张，不叠加'
  $('cards').replaceChildren();$('history').replaceChildren()
  for(const c of d.cards){
   const end=c.used_at?'已使用 '+fmt(c.used_at):c.removed_at?'已移除 '+fmt(c.removed_at):c.expires_at&&c.expires_at<=now()?'已过期':''
@@ -89,7 +103,7 @@ function render(d){
     el(controls,'button',label).onclick=()=>openForm('cards/'+c.id+'/'+op,label,'<p>仅修改本地台账，不会操作官方账号。</p>')
   }
  }
- if(!d.available_cards)el($('cards'),'p','暂无可用记录。收到赠卡后，点击「记一笔」登记来源和到期时间。','empty')
+ if(!d.available_cards)el($('cards'),'p','本地暂无登记。可点击「记一笔」记录来源和到期时间。','empty')
  $('past').hidden=!$('history').children.length
  $('checked').textContent=d.radar_state==='disabled'?'已关闭':d.checked_at?fmt(d.checked_at)+' 检查':'检查中'
  const preview=d.tibo_reset
@@ -169,8 +183,11 @@ $('wechat').onclick=()=>{
 }
 $('modal').onclose=()=>$('inputs').replaceChildren()
 $('cancel').onclick=()=>$('modal').close()
+$('login').onclick=()=>update('login',{download:data.login.download})
 $('resume').onclick=()=>update('resume',{})
 $('refresh').onclick=()=>update('refresh',{})
 let lastFeed
-update();setInterval(count,1000);setInterval(()=>{if(!$('modal').open)update()},10000)
+update();setInterval(count,1000)
+let ticks=0
+setInterval(()=>{if(!$('modal').open&&(data?.login||++ticks>=5)){ticks=0;update()}},2000)
 </script></body></html>
