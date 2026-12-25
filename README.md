@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-# Codex Pulse · Windows 桌面额度监控
+# Codex Pulse · Windows 与 macOS（测试版）桌面额度监控
 
 还剩 75% 周额度，5 天后重置。今天能用多少？浮窗会帮你算好，**未来 24 小时建议用 15 个百分点**。如果消耗加快，看板会提醒你是否需要留额度或用重置卡。
 
@@ -12,7 +12,17 @@
 
 ![收起浮窗、展开并打开看板，使用示例数据](docs/assets/demo.gif)
 
-## 三步打开浮窗
+## macOS 测试版
+
+1. 先在 Mac 上登录 Codex。打开 [Mac 构建页](https://github.com/cheesecatlab/codex-pulse/actions/workflows/mac.yml)，登录 GitHub，选择最近一次成功的运行。在 **Artifacts** 下，M 系列选 **ARM64**，Intel 选 **X64**。测试包保留 14 天。
+2. 解压后打开 DMG，把 **Codex Pulse** 拖到「应用程序」。测试版仅做本机签名，未经 Apple 公证，系统可能拦截启动。请核对下载来源和随包 SHA-256，不要关闭系统安全保护。
+3. 点击屏幕顶部的余量，选择显示或隐藏浮窗、置顶、更换背景、打开看板或退出。关闭浮窗后菜单栏仍在运行。需要随登录启动时，将应用加入系统的登录项。
+
+安装版的配置和台账位于 `~/Library/Application Support/Codex Pulse/`，可将配置模板复制为此处的 `config.yaml`。自动读取依赖本机 Codex 的 `auth.json`。仅存放于钥匙串的登录信息暂不支持，可先用看板手动校准。Mac 与 Windows 版截图的界面略有差异。
+
+在 Mac 上从源码运行时，请在仓库根目录使用 Python 3.12 虚拟环境，执行 `python -m pip install -r requirements.txt pyobjc-framework-Cocoa`，再运行 `python mac_app.py`。构建 DMG 时另装 PyInstaller，运行 `bash build_mac.sh`。构建会在临时目录中离线启动应用并校验示例读数。
+
+## Windows 三步打开浮窗
 
 1. 在电脑上登录 Codex。
 2. 在下载页的 Assets 下选择 .msi 文件，双击安装。已内置 Python，升级前请关闭旧版浮窗。
