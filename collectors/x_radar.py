@@ -14,6 +14,7 @@ import feedparser
 import httpx
 
 from core.database import connect
+from core import alerts
 
 
 def gift_label(text):
@@ -172,6 +173,9 @@ def ingest(raw, source, cfg, now):
             if db.execute("INSERT OR IGNORE INTO x_events(id,source,title,link,published,notice) VALUES(?,?,?,?,?,?)", row).rowcount:
                 if not row[4] or row[4] >= now - 48 * 3600:
                     new.append(row)
+                    for url in getattr(cfg, "apprise_urls", ()):
+                        alerts.enqueue(db, url, "post", row[0], source + " · " + gift_label(row[2]),
+                                       row[2] + "\n" + row[3], now, (row[4] or now) + 48*3600)
     return new
 
 
@@ -264,14 +268,14 @@ def check_source(source, url, cfg, failures):
     return new
 
 
-def poll(cfg, force=True):
+def poll(cfg, force=True, owner=None):
     now = int(time.time())
     feeds = health(cfg, now)["feeds"]
     due = [f for f in feeds if (now >= f["retry"] if f["retry"] else
             force or not f["checked"] or now-f["checked"] >= cfg.interval_minutes*60)]
     if not due:
-        return []
-    errors, fresh = [], []
+        return alerts.deliver(cfg, now, owner)
+    fresh = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = [pool.submit(check_source, f["name"], cfg.rss_sources[f["name"]], cfg,
                             f["failures"]) for f in due]
@@ -280,20 +284,15 @@ def poll(cfg, force=True):
     if fresh or any(not f["error"] for f in health(cfg, int(time.time()))["feeds"]):
         translate_pending()
     if fresh and cfg.apprise_urls:
-        try:
-            notifier = apprise.Apprise()
-            if not notifier.add(cfg.apprise_urls):
-                raise ValueError
+        with connect() as db:
             for uid, source, text, link, published, _ in fresh:
-                with connect() as db:
-                    zh = db.execute("SELECT zh FROM x_events WHERE id=?", (uid,)).fetchone()[0]
+                zh = db.execute("SELECT zh FROM x_events WHERE id=?", (uid,)).fetchone()[0]
                 upcoming = next_reset([dict(link=link, title=text, published=published)], int(time.time()))
                 body = zh or text
                 if upcoming and upcoming["at"]:
                     local = datetime.fromtimestamp(upcoming["at"]).strftime("%m/%d %H:%M")
                     body = f"Tibo 重置预告（电脑本地时间）{local}{upcoming['suffix']}\n" + body
-                if not notifier.notify(title=source + " · " + gift_label(text), body=body + "\n" + link):
-                    errors.append(source + " 推送失败")
-        except Exception:
-            errors.append("推送失败，请检查通知设置")
-    return errors
+                for url in cfg.apprise_urls:
+                    key = alerts.message_id(url, None, "post", uid)
+                    db.execute("UPDATE notifications SET body=? WHERE id=?", (body + "\n" + link, key))
+    return alerts.deliver(cfg, int(time.time()), owner)
