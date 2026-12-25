@@ -9,8 +9,8 @@ import msilib as m
 from msilib import schema, sequence
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.1.13"
-PRODUCT = "{550DA2C4-273F-478D-A986-C66BA3E4168C}"
+VERSION = "0.1.14"
+PRODUCT = "{98726FB0-B3CA-4153-9368-6F9513D22BDB}"
 UPGRADE = "{788D721D-083C-4A7C-A5FB-41BD0E9115F5}"
 
 
@@ -32,11 +32,13 @@ def installer(exe, out):
         del package
     db = m.OpenDatabase(str(target), m.MSIDBOPEN_TRANSACT)
     # Standard per-user installation. No elevation, service or shell custom actions.
-    # Remove the previous unversioned EXE after InstallInitialize, before copying files.
+    # Install the versioned component first. Keep removal inside the rollback boundary.
+    order = {"FindRelatedProducts": 50, "RemoveExistingProducts": 6550}
     m.add_data(db, "InstallExecuteSequence", [
-        (action, condition, 1501 if action == "RemoveExistingProducts" else order)
-        for action, condition, order in sequence.InstallExecuteSequence])
-    m.add_data(db, "InstallUISequence", [r for r in sequence.InstallUISequence if r[2] > 0])
+        (a, c, order.get(a, n)) for a, c, n in sequence.InstallExecuteSequence
+        if a != "InstallExecute"] + [("InstallExecute", None, 6500)])
+    m.add_data(db, "InstallUISequence", [
+        (a, c, order.get(a, n)) for a, c, n in sequence.InstallUISequence if n > 0])
     m.add_data(db, "Property", [
         ("UpgradeCode", UPGRADE), ("ARPNOMODIFY", "1"), ("INSTALLLEVEL", "1"),
         ("ARPURLINFOABOUT", "https://github.com/cheesecatlab/codex-pulse"),
@@ -56,23 +58,28 @@ def installer(exe, out):
     m.add_data(db, "Feature", [("Pulse", None, "Codex Pulse", None, 1, 1, "INSTALLDIR", 0)])
     # Each version has a distinct key path and therefore its own component ID.
     app_id = "{" + str(uuid.uuid5(uuid.UUID(UPGRADE), VERSION)).upper() + "}"
+    file_id = "PulseExe_" + VERSION.replace(".", "_")
     m.add_data(db, "Component", [
-        ("App", app_id, "INSTALLDIR", 256, None, "PulseExe"),
+        ("App", app_id, "INSTALLDIR", 256, None, file_id),
         ("Links", "{2B766F22-7360-4770-94A9-36B93CF069AC}", "INSTALLDIR", 260,
          "NOT SKIPSHORTCUTS", "LinkMarker")])
     m.add_data(db, "Registry", [
         ("LinkMarker", 1, r"Software\cheesecatlab\CodexPulse", "Shortcuts", VERSION, "Links")])
     m.add_data(db, "FeatureComponents", [("Pulse", "App"), ("Pulse", "Links")])
     cab = m.CAB(f"pulse-{VERSION}.cab")
-    cab.append(str(exe), exe.name, "PulseExe")
-    m.add_data(db, "File", [("PulseExe", "App", "PULSE.EXE|CodexPulse.exe",
+    cab.append(str(exe), exe.name, file_id)
+    m.add_data(db, "File", [(file_id, "App", "PULSE.EXE|CodexPulse.exe",
                              exe.stat().st_size, None, None, 512, 1)])
+    # Native MSI hash for unversioned files, including repair installs.
+    record = win32com.client.Dispatch("WindowsInstaller.Installer").FileHash(str(exe.resolve()), 0)
+    parts = [int(record._oleobj_.Invoke(1, 0, 2, 1, n)) for n in range(1, 5)]
+    m.add_data(db, "MsiFileHash", [(file_id, 0, *parts)])
     m.add_data(db, "Shortcut", [
-        (folder+"Link", folder, "PULSE|Codex Pulse Desktop", "Links", "[#PulseExe]",
+        (folder+"Link", folder, "PULSE|Codex Pulse Desktop", "Links", f"[#{file_id}]",
          None, "Codex Pulse", None, None, None, 1, "INSTALLDIR")
         for folder in ("DesktopFolder", "ProgramMenuFolder", "StartupFolder")])
     # Type 18 runs the installed GUI directly. Async + Continue lets setup exit.
-    m.add_data(db, "CustomAction", [("OpenWidget", 18 | 64 | 128, "PulseExe", None)])
+    m.add_data(db, "CustomAction", [("OpenWidget", 18 | 64 | 128, file_id, None)])
     dialog = m.Dialog(db, "Finish", 50, 50, 246, 82, 3, "Codex Pulse", "Open", "Open", "Later")
     dialog.text("Message", 14, 15, 218, 22, 3, "Codex Pulse 已安装完成。")
     launch = dialog.pushbutton("Open", 48, 46, 98, 22, 3, "立即打开浮窗", "Later")

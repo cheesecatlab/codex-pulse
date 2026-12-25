@@ -1,4 +1,5 @@
 """Windows 额度浮窗。只从本机看板读取状态。"""
+from collections import deque
 import ctypes
 import json
 import site
@@ -21,6 +22,7 @@ import pywintypes
 
 import win32api
 import win32gui
+import win32con as wc
 import win32event
 
 import launch
@@ -32,6 +34,10 @@ DEFAULT_BG = ROOT / "web/default.jpg"
 TITLE = "Codex Pulse · 桌面浮窗"
 if launch.port != 8765:
     TITLE += f" ({launch.port})"
+TRAY_CLASS = f"CodexPulseTray{launch.port}"
+TRAY_EVENT = wc.WM_APP + 1
+SHOW_WIDGET = wc.WM_APP + 2
+TASKBAR_CREATED = win32gui.RegisterWindowMessage("TaskbarCreated")
 PREFS = DATA / "widget.json"
 BG, FG, ACCENT, MUTED = "#202c39", "#f8fafc", "#a9cce8", "#dee8f1"
 TOOLBAR, PRIMARY, INK = "#e5eaf0", "#2e506e", "#172330"
@@ -106,7 +112,7 @@ class Widget:
 
         self.canvas = tk.Canvas(root, bg=BG, highlightthickness=0, cursor="fleur")
         self.canvas.pack(fill="both", expand=True)
-        self.quit_btn = self.button(root, "×", self.close, 16)
+        self.quit_btn = self.button(root, "×", self.hide, 16)
         self.fold_btn = self.button(root, "收起", self.toggle)
         self.pin_btn = self.button(root, "", self.pin)
         self.open_btn = self.button(root, "看板 ↗", self.open)
@@ -121,10 +127,27 @@ class Widget:
         self.canvas.bind("<ButtonRelease-1>", self.end_drag)
         self.canvas.bind("<Button-3>", lambda e: self.popup.tk_popup(e.x_root, e.y_root))
         root.bind("<Control-b>", lambda e: self.choose())
-        root.bind("<Escape>", lambda e: self.close())
+        self.popup.add_separator()
+        self.popup.add_command(label="隐藏到托盘", command=self.hide)
+        self.popup.add_command(label="退出 Codex Pulse", command=self.close)
+        root.bind("<Escape>", lambda e: self.hide())
         root.bind("<Control-o>", lambda e: self.open())
         root.bind("<Control-m>", lambda e: self.toggle())
-        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.protocol("WM_DELETE_WINDOW", self.hide)
+        self.tray_commands = deque()
+        self.tray = None
+        self.tray_ready = False
+        try:
+            cls = win32gui.WNDCLASS()
+            cls.hInstance = win32api.GetModuleHandle(None)
+            cls.lpszClassName = TRAY_CLASS
+            cls.lpfnWndProc = self.tray_message
+            atom = win32gui.RegisterClass(cls)
+            self.tray = win32gui.CreateWindow(atom, TRAY_CLASS, 0, 0, 0, 0, 0, 0, 0, cls.hInstance, None)
+            self.add_tray()
+            root.after(150, self.run_tray_commands)
+        except pywintypes.error:
+            self.tray_ready = False
         self.data = {}
         self.layout()
         root.deiconify()
@@ -373,7 +396,72 @@ class Widget:
         else:
             label(18, 159, title, 13, ACCENT, True)
 
+    def add_tray(self):
+        try:
+            icon = win32gui.LoadIcon(0, wc.IDI_APPLICATION)
+            flags = win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP
+            win32gui.Shell_NotifyIcon(win32gui.NIM_ADD, (
+                self.tray, 1, flags, TRAY_EVENT, icon, "Codex Pulse · 双击显示，右键退出"))
+            self.tray_ready = True
+        except pywintypes.error:
+            self.tray_ready = False
+            self.restore()
+
+    def hide(self):
+        if self.tray and not self.tray_ready:
+            self.add_tray()
+        if self.tray_ready:
+            self.root.withdraw()
+        else:
+            messagebox.showwarning("Codex Pulse", "系统托盘不可用，已保留浮窗。可右键浮窗退出。")
+
+    def restore(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
+    def run_tray_commands(self):
+        # A native window callback must not re-enter Tcl while Tk is dispatching events.
+        while self.tray_commands:
+            self.tray_commands.popleft()()
+            if self.tray is None:
+                return
+        self.root.after(150, self.run_tray_commands)
+
+    def tray_message(self, hwnd, msg, wp, lp):
+        if msg == TASKBAR_CREATED:
+            self.tray_commands.append(self.add_tray)
+        elif msg == SHOW_WIDGET or (msg == TRAY_EVENT and lp == wc.WM_LBUTTONDBLCLK):
+            self.tray_commands.append(self.restore)
+        elif msg == wc.WM_COMMAND and lp == 0 and wp in (1, 2, 3):
+            self.tray_commands.append((self.restore, self.open, self.close)[wp-1])
+        elif msg == TRAY_EVENT and lp == wc.WM_RBUTTONUP:
+            menu = win32gui.CreatePopupMenu()
+            try:
+                win32gui.AppendMenu(menu, wc.MF_STRING, 1, "显示浮窗")
+                win32gui.AppendMenu(menu, wc.MF_STRING, 2, "打开看板")
+                win32gui.AppendMenu(menu, wc.MF_STRING, 3, "退出 Codex Pulse")
+                try:
+                    win32gui.SetForegroundWindow(hwnd)
+                except pywintypes.error:
+                    pass
+                x, y = win32gui.GetCursorPos()
+                win32gui.TrackPopupMenu(menu, wc.TPM_RIGHTBUTTON, x, y, 0, hwnd, None)
+                win32gui.PostMessage(hwnd, wc.WM_NULL, 0, 0)
+            finally:
+                win32gui.DestroyMenu(menu)
+        else:
+            return win32gui.DefWindowProc(hwnd, msg, wp, lp)
+        return 0
+
     def close(self):
+        if self.tray:
+            try:
+                win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (self.tray, 1))
+            except pywintypes.error:
+                pass
+            win32gui.DestroyWindow(self.tray)
+            self.tray = None
         self.pool.shutdown(wait=False)
         self.root.destroy()
 
@@ -384,7 +472,10 @@ if __name__ == "__main__":
     instance = win32event.CreateMutex(None, False, rf"Local\CodexPulse.Widget.{launch.port}")
     already_running = win32api.GetLastError() == 183  # ERROR_ALREADY_EXISTS
     previous = win32gui.FindWindow(None, TITLE)
-    if previous:
+    tray = win32gui.FindWindow(TRAY_CLASS, TRAY_CLASS)
+    if tray:
+        win32gui.PostMessage(tray, SHOW_WIDGET, 0, 0)
+    elif previous:
         win32gui.BringWindowToTop(previous)
     elif not already_running:
         root = tk.Tk()

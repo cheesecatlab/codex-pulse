@@ -14,9 +14,11 @@ With 75% left and five days until reset, how much can you use today? The widget 
 
 ## Windows quick start
 
-1. **Install** the .msi file from the release page under Assets. Close the old widget before upgrading.
+1. **Install** the .msi file from the release page under Assets. Exit the old app before upgrading. From 0.1.14, right-click the tray icon and select 退出 Codex Pulse.
 2. **Open the widget.** Choose 立即打开浮窗 to launch now or 稍后打开 to launch later from the Codex Pulse Desktop shortcut. If the app can read your local Codex session, it shows your quota automatically.
 3. **If prompted, click 登录 Codex** and finish signing in on the official OpenAI page. The widget updates automatically.
+
+On Windows, × or Esc hides the widget while monitoring continues. Double-click the tray icon or desktop shortcut to restore it. The dashboard offers opt-in WeChat alerts via ServerChan for low quota (20%, 10%, 5%), recovery after reset, and tracked card expiry within 24 hours. Failed sends retry after 1, 5 and 15 minutes while still relevant.
 
 No configuration files, API keys or Python installation required. If the Codex CLI is missing, the app asks before downloading and verifying the official component (about 140 MB). This signs you into the local Codex client and can change its account. A browser-only ChatGPT session is separate. Keychain-only credentials are not supported. Never paste passwords or verification codes into Pulse.
 

@@ -1,4 +1,6 @@
 import re
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 import time
 import yaml
 from contextlib import asynccontextmanager
@@ -12,7 +14,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from collectors import codex_usage, x_radar
-from core import advisor, database, login
+from core import advisor, alerts, database, login
 from core.config import DATA, ROOT, load
 
 cfg = load()
@@ -34,6 +36,7 @@ def refresh_usage(*, after_login=False):
         windows, details, errors, plan = codex_usage.collect(cfg, now, tokens)
         if windows:
             database.save(windows, now, owner)
+            alerts.personal(cfg, owner, now, windows)
             if after_login and windows[0][0] != "budget":
                 with database.connect() as db:
                     db.execute("DELETE FROM snapshots WHERE scope='manual' AND owner=?", (owner,))
@@ -47,9 +50,9 @@ def refresh_radar(force=True):
     if not radar_lock.acquire(False):
         return
     try:
-        issues = x_radar.poll(cfg, force)
-        if issues or force:
-            status["notification_errors"] = issues
+        owner = account()
+        alerts.personal(cfg, owner, int(time.time()))
+        status["notification_errors"] = x_radar.poll(cfg, force, owner)
     finally:
         radar_lock.release()
 
@@ -187,6 +190,7 @@ def state():
                                action="请刷新确认最新额度后再决定是否用卡或开始大任务。",
                                hours_to_empty=None, daily_budget_pct=None)
     return dict(**public, stale=stale, windows=windows, available_cards=len(active), official_cards=official,
+                reminders={k: getattr(cfg, k) for k in alerts.OPTIONS},
                 wechat=any(u.startswith("schan://") for u in cfg.apprise_urls),
                 cards=cards, events=events, sources=list(cfg.rss_sources),
                 tibo_reset=upcoming, has_recent_reset_notice=notice, refreshing=usage_lock.locked() or radar_lock.locked(),
@@ -200,7 +204,11 @@ def recommendation():
 
 @app.post("/api/wechat")
 def wechat(body: dict):
-    key = body.get("sendkey")
+    options = body.get("reminders", {})
+    if not isinstance(options, dict) or any(k not in alerts.OPTIONS or type(v) is not bool
+                                            for k, v in options.items()):
+        raise HTTPException(422, "提醒设置无效")
+    key = body.get("sendkey", "")
     if not isinstance(key, str) or (key and not re.fullmatch(r"SCT[A-Za-z0-9_-]{10,200}", key)):
         raise HTTPException(422, "请输入 Server 酱 Turbo 的 SCT 开头密钥")
     urls = [u for u in cfg.apprise_urls if not u.startswith("schan://")]
@@ -209,14 +217,36 @@ def wechat(body: dict):
         if not x_radar.apprise.Apprise().add(url):
             raise HTTPException(422, "密钥格式无效")
         urls.append(url)
+    elif "sendkey" not in body:
+        urls = list(cfg.apprise_urls)
+    if not any(u.startswith("schan://") for u in urls):
+        options = dict.fromkeys(alerts.OPTIONS, False)
     path = DATA / "config.yaml"
     try:
         config = (yaml.safe_load(path.read_text("utf-8")) or {}) if path.exists() else {}
         config["apprise_urls"] = urls
-        path.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False), "utf-8")
+        config.update(options)
+        output = NamedTemporaryFile(dir=DATA, prefix="config.", suffix=".tmp", delete=False,
+                                    mode="w", encoding="utf-8")
+        pending = Path(output.name)
+        try:
+            with output:
+                yaml.safe_dump(config, output, allow_unicode=True, sort_keys=False)
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
     except (OSError, yaml.YAMLError, TypeError):
         raise HTTPException(500, "请检查本地配置文件") from None
     cfg.apprise_urls = urls
+    for name, value in options.items():
+        setattr(cfg, name, value)
+    with database.connect() as db:
+        for dest, in db.execute("SELECT DISTINCT destination FROM notifications").fetchall():
+            if not any(alerts.target(u) == dest for u in urls):
+                db.execute("DELETE FROM notifications WHERE destination=?", (dest,))
+        for name, enabled in options.items():
+            if not enabled:
+                db.execute("DELETE FROM notifications WHERE kind=? AND done!=1", (name,))
     return state()
 
 

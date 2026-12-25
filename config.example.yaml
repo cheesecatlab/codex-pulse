@@ -9,6 +9,10 @@ keywords: [reset, quota, usage limit, rate limit, 重置, 额度, 限额]
 # Telegram ["tgram://机器人令牌/聊天ID"]，Discord ["discord://WebhookID/令牌"]
 # 个人微信（Server 酱 Turbo） ["schan://你的SendKey"]
 apprise_urls: []
+# 以下个人提醒仅发到已绑定的微信，默认关闭。
+alert_low: false
+alert_reset: false
+alert_card: false
 # 启用时会执行 npx --yes ccusage@latest codex --json
 ccusage: false
 # 美元，设置后启用 ccusage，并按自然月计算预算
