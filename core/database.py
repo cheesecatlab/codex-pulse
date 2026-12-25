@@ -30,6 +30,11 @@ def init(owner="local"):
           key TEXT PRIMARY KEY, checked INTEGER NOT NULL, success INTEGER,
           failures INTEGER NOT NULL, retry INTEGER NOT NULL, error TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS notifications (
+          id TEXT PRIMARY KEY, destination TEXT NOT NULL, kind TEXT NOT NULL, owner TEXT,
+          title TEXT NOT NULL, body TEXT NOT NULL, expires INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS x_events (
           id TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, link TEXT,
           published INTEGER NOT NULL, notice INTEGER NOT NULL

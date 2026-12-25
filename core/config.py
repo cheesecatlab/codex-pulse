@@ -21,6 +21,9 @@ class Config(BaseModel):
     rss_sources: dict[str, str]
     keywords: list[str]
     apprise_urls: list[str]
+    alert_low: bool = False
+    alert_reset: bool = False
+    alert_card: bool = False
     ccusage: bool
     monthly_budget_usd: float | None = Field(gt=0, allow_inf_nan=False)
     offline: bool
