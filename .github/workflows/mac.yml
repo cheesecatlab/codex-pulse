@@ -1,10 +1,16 @@
 name: Mac desktop beta
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Mac build target
+        type: choice
+        required: true
+        default: Both
+        options: [Both, Apple Silicon, Intel]
   push:
     branches: [main]
     paths:
-      - .github/workflows/mac.yml
       - mac_app.py
       - build_mac.sh
 permissions:
@@ -14,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]
+        runner: ${{ fromJSON(inputs.target == 'Apple Silicon' && '["macos-26"]' || inputs.target == 'Intel' && '["macos-15-intel"]' || '["macos-15","macos-15-intel"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
