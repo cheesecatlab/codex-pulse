@@ -1,0 +1,35 @@
+name: Mac desktop beta
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/mac.yml
+      - mac_app.py
+      - build_mac.sh
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pyobjc-framework-Cocoa pyinstaller
+      - run: python -m pytest -q
+      - run: bash build_mac.sh "$RUNNER_TEMP/output"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Codex-Pulse-macOS-${{ runner.arch }}
+          path: ${{ runner.temp }}/output/*
+          if-no-files-found: error
+          retention-days: 14
