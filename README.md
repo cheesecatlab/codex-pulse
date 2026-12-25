@@ -1,19 +1,45 @@
-# Codex Pulse
+![Codex Pulse · 芝士猫的 Windows 额度助手](docs/assets/cover.png)
 
-个人 Codex 额度看板。使用 Python 3.10+、FastAPI、SQLite 和单页 HTML，无前端构建流程。运行在 127.0.0.1。非 OpenAI 官方产品。
+**简体中文** · [English](README.en.md)
 
-## 功能
+# Codex Pulse · Windows 桌面额度监控
 
-- **剩余额度**　读取当前账号返回的主额度窗口，逐项展示剩余百分比、倒计时和速度。手动校准可用于离线测试，到期自动恢复。提前恢复会清除手动样本。
-- **重置卡**　按来源和有效期批量登记。每张卡可以记为已使用或移除，历史保留。过期卡自动排除。应用不会执行官方兑换。
-- **重置雷达**　通过 RSSHub / Nitter 收集关键词动态，区分普通命中和疑似预告，显示发帖时间和原文链接。可通过 Apprise 推送。
-- **今日建议**　结合最近 24 小时同一窗口的读数、重置倒计时、用卡记录和最近 48 小时预告给出建议。无需调用大模型。
+还剩 75% 周额度，5 天后重置。今天能用多少？浮窗会帮你算好，**未来 24 小时建议用 15 个百分点**。如果消耗加快，看板会提醒你是否需要留额度或用重置卡。
+
+**[↓ 下载 Windows x64 安装包](https://github.com/cheesecatlab/codex-pulse/releases/latest)** · [操作演示](docs/assets/demo.gif) · [反馈问题](https://github.com/cheesecatlab/codex-pulse/issues) · [MIT](LICENSE)
+
+⭐ 想把这个工具收藏起来？点仓库右上角的 **Star**，以后就能在 GitHub 的 Stars 里找到它。
+
+![收起浮窗、展开并打开看板，使用示例数据](docs/assets/demo.gif)
+
+## 三步打开浮窗
+
+1. 在电脑上登录 Codex。
+2. 在下载页的 Assets 下选择 .msi 文件，双击安装。已内置 Python，升级前请关闭旧版浮窗。
+3. 从桌面打开 **Codex Pulse Desktop**。点击「看板」查看详情。首次读取可能需要几秒。
+
+## 额度怎么分，卡什么时候用？
+
+| 你关心的事 | 看哪里 |
+| --- | --- |
+| 哪个窗口可能先用完？ | 看板按账号返回的窗口分别估算，浮窗优先提示紧张的窗口。 |
+| 两天都是 15%，卡住了吗？ | 如果一天刚好用了 15 个百分点，剩下 60% 分给 4 天，每天仍是 15 个百分点。 |
+| 要提前用重置卡吗？ | 预计提前耗尽时再考虑用卡。官方可用数量优先，本地台账可记来源、到期日和使用记录。兑换需要自己完成。 |
+| Tibo 说的是赠卡还是重置？ | 雷达展示中文翻译、分类与原帖，可选微信提醒。第三方来源可能延迟，预告不会改变你的余额。 |
+
+![额度、建议、台账和重置雷达，示例数据](docs/assets/dashboard.png)
+
+## 安装前了解一下
+
+这是芝士猫实验室开发的非官方开源工具。历史记录保存在本机。订阅查询使用本机 Codex 登录凭证向 ChatGPT 发起只读请求。雷达访问第三方公开源，公开帖子会发往 Google 翻译。微信推送需要自行配置。详见[配置](#配置)。
+
+反馈问题时，请遮住账号、凭证和推送密钥。
 
 ## 安装与启动
 
 ### Windows 64 位安装包
 
-下载 [Windows x64 安装包](https://github.com/cheesecatlab/codex-pulse/releases/latest)，双击 Codex-Pulse-0.1.1-x64.msi 安装，随后从桌面或开始菜单打开「Codex Pulse Desktop」。升级前先关闭旧版浮窗。程序内置 Python 运行环境，安装在当前用户目录，并在登录 Windows 时启动。首次运行可能需要等待几秒。可选的 ccusage 费用明细仍需 Node.js。
+下载 [Windows x64 安装包](https://github.com/cheesecatlab/codex-pulse/releases/latest)，双击下载的 .msi 文件安装，随后从桌面或开始菜单打开「Codex Pulse Desktop」。升级前先关闭旧版浮窗。程序内置 Python 运行环境，安装在当前用户目录，并在登录 Windows 时启动。首次运行可能需要等待几秒。可选的 ccusage 费用明细仍需 Node.js。
 
 安装版的配置、台账和背景路径存放在 `%LOCALAPPDATA%\CodexPulse`，与源码目录独立。在 Windows「已安装的应用」中卸载后保留这些个人数据。安装版关闭浮窗会停止其内置服务。不要同时运行源码版与安装版，共用的端口和浮窗名称可能导致复用已运行的实例。
 
