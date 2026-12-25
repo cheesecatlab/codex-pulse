@@ -12,6 +12,10 @@ h1,h2,h3,p{margin:0}h1{font-size:29px;letter-spacing:-1px}h2{font-size:18px}h3{f
 .hero{background:#103f36;color:#fff;position:relative;overflow:hidden;isolation:isolate;min-height:245px}.hero svg{position:absolute;right:-48px;bottom:-30px;width:75%;z-index:-1;opacity:.38}.hero h2{color:#a6efc6;font-size:15px}.hero p{color:#d7ebe4;margin-bottom:14px}.hero b{display:block;max-width:92%;font-weight:500}.tag{display:inline-flex;align-items:center;gap:6px;background:#e9f6ee;color:#156048;padding:4px 10px;border-radius:20px;font-size:12px}.tag:before{content:"";width:7px;height:7px;border-radius:50%;background:#26a576}.warn{color:#945311;font-size:13px;margin-top:10px}.entry{border-top:1px solid #edf0ef;padding:13px 0;margin-top:12px}.entry p{margin:5px 0}.entry small{display:block}.entry button{padding:5px 10px}a{color:#156451;text-decoration:none}a:hover{text-decoration:underline}.sub{margin-top:18px}.empty{margin-top:20px;padding:18px;border-radius:12px;background:#f5f8f7;color:#4b645e;font-size:14px}footer{padding:22px 0 38px;display:flex;gap:10px;flex-wrap:wrap}
 dialog{width:min(415px,92vw);color:inherit}dialog::backdrop{background:#0b282566}label{display:block;margin:15px 0}input{display:block;margin:6px 0;width:100%}.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#173e35;padding:10px 20px;color:white;border-radius:10px;z-index:5}.toast:empty{display:none}
 @media(max-width:740px){.gridbox{grid-template-columns:1fr}section{padding:19px}.intro{margin:18px 0}.brand{font-size:19px}header{padding:15px 0}.metric{font-size:38px}.hero{min-height:205px}.actions{gap:6px}h1{font-size:24px}header .note{display:none}}
+.reminders{border:1px solid #acc9c3;border-radius:12px;padding:10px 14px;margin:16px 0}
+.reminders label,.disconnect{display:flex;align-items:center;gap:10px;padding:7px 0;margin:0;cursor:pointer}
+input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:#11644e;flex:none}
+.disconnect{color:#a23530}
 </style></head>
 <body>
 <header><div class="brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 17h6l5-12 6 22 5-13 2 3h4" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg>Codex Pulse</div>
@@ -165,6 +169,16 @@ function openForm(path,title,html){
  $('heading').textContent=title;$('error').textContent='';$('inputs').innerHTML=html
  $('form').onsubmit=e=>{
   e.preventDefault();const body=Object.fromEntries(new FormData(e.target))
+  if(path==='wechat'){
+   body.reminders={}
+   for(const k of ['alert_low','alert_reset','alert_card']){
+    body.reminders[k]=k in body
+    delete body[k]
+   }
+   if(body.disconnect)body.sendkey=''
+   else if(!body.sendkey)delete body.sendkey
+   delete body.disconnect
+  }
   for(const key of ['reset_at','expires_at'])if(key in body)body[key]=body[key]?Date.parse(body[key])/1000:null
   update(path,body)
  }
@@ -179,7 +193,22 @@ $('edit').onclick=()=>{
 $('add').onclick=()=>openForm('cards','登记重置卡','<label>来源备注<input name="source" required maxlength="100" placeholder="例如 官方活动"></label><label>数量<input name="quantity" type="number" min="1" max="100" value="1" required></label><label>到期时间（可选）<input name="expires_at" type="datetime-local"></label>')
 $('wechat').onclick=()=>{
  const enabled=data?.wechat
- openForm('wechat','个人微信推送','<p class="sub">在 <a href="https://sct.ftqq.com/" target="_blank" rel="noopener noreferrer">Server 酱 Turbo ↗</a> 微信扫码登录，按提示关注服务号并复制 SendKey。</p><label>SendKey<input type="password" name="sendkey" autocomplete="off" placeholder="SCT…" '+(enabled?'':'required')+'></label><small>保存后通过 Server 酱转发新命中的公开帖子和链接。密钥明文保存在本机 config.yaml。'+(enabled?'留空保存将关闭 Server 酱推送。':'')+'</small>')
+ const check=(key,label)=>`<label><input type="checkbox" name="${key}" ${data.reminders?.[key]?'checked':''}>${label}</label>`
+ openForm('wechat','微信推送',`
+  <p class="sub">${enabled?'微信已配置，收到新匹配的 Tibo 动态时会推送。':'在 <a href="https://sct.ftqq.com/" target="_blank" rel="noopener noreferrer">Server 酱 Turbo ↗</a> 扫码并关注服务号，填写 SendKey 接收新匹配的 Tibo 动态。'}</p>
+  <fieldset class="reminders"><legend>个人提醒</legend>
+   ${check('alert_low','额度不足 · 剩余 20%、10%、5%')}
+   ${check('alert_reset','额度恢复 · 刷新且余额回升时')}
+   ${check('alert_card','重置卡到期 · 台账到期前 24 小时')}
+  </fieldset>
+  <small>勾选后，相关额度或卡片到期信息将通过 Server 酱发送到微信。电脑需保持运行。</small>
+  <label>${enabled?'更换 SendKey（留空保留原绑定）':'SendKey'}<input type="password" name="sendkey" autocomplete="off" placeholder="SCT…" ${enabled?'':'required'}></label>
+  <small>密钥明文保存在本机 config.yaml。</small>
+  ${enabled?'<label class="disconnect"><input type="checkbox" name="disconnect">解除绑定并关闭全部微信推送</label>':''}`)
+ const form=$('form').elements
+ if(enabled)form.disconnect.onchange=()=>{
+  for(const k of ['sendkey','alert_low','alert_reset','alert_card'])form[k].disabled=form.disconnect.checked
+ }
 }
 $('modal').onclose=()=>$('inputs').replaceChildren()
 $('cancel').onclick=()=>$('modal').close()
