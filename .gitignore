@@ -9,3 +9,4 @@ __pycache__/
 auth.json
 widget.json
 *.lnk
+.pulse-login/

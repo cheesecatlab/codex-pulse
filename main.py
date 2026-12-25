@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from collectors import codex_usage, x_radar
-from core import advisor, database
+from core import advisor, database, login
 from core.config import DATA, ROOT, load
 
 cfg = load()
@@ -24,8 +24,8 @@ def account():
     return codex_usage.owner({} if cfg.offline else codex_usage.credentials())
 
 
-def refresh_usage():
-    if not usage_lock.acquire(False):
+def refresh_usage(*, after_login=False):
+    if not usage_lock.acquire(blocking=after_login):
         return
     try:
         now = int(time.time())
@@ -34,7 +34,11 @@ def refresh_usage():
         windows, details, errors, plan = codex_usage.collect(cfg, now, tokens)
         if windows:
             database.save(windows, now, owner)
-        status.update(usage_errors=errors, details=details, plan=plan, owner=owner)
+            if after_login and windows[0][0] != "budget":
+                with database.connect() as db:
+                    db.execute("DELETE FROM snapshots WHERE scope='manual' AND owner=?", (owner,))
+        status.update(usage_errors=errors, details=details, plan=plan, owner=owner,
+                      last_read_ok=bool(windows))
     finally:
         usage_lock.release()
 
@@ -51,7 +55,7 @@ def refresh_radar(force=True):
 
 
 def sync_login():
-    if not cfg.offline and status.get("owner") != account():
+    if not cfg.offline and not login.lock.locked() and status.get("owner") != account():
         refresh_usage()
 
 
@@ -91,13 +95,38 @@ def index():
     return FileResponse(ROOT / "web/index.html")
 
 
+def login_complete():
+    if not codex_usage.credentials():
+        return "请在看板查看登录帮助"
+    refresh_usage(after_login=True)
+    return "登录已过期，请重试" if "订阅登录已过期" in status["usage_errors"] else ""
+
+
+class LoginRequest(BaseModel):
+    download: bool = False
+
+
+@app.post("/api/login")
+def start_login(body: LoginRequest):
+    if cfg.offline:
+        raise HTTPException(409, "离线模式下不能登录")
+    try:
+        login.start(login_complete, body.download)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise HTTPException(409, "请确认下载组件，或先安装 Codex CLI") from exc
+    return state()
+
+
 @app.get("/api/status")
 def state():
     now = int(time.time())
     owner = account()
     public = status.copy()
+    public.setdefault("usage_errors", [])
     public.update(x_radar.health(cfg, now))
-    if public.pop("owner", None) != owner:
+    same_owner = public.pop("owner", None) == owner
+    fresh = public.pop("last_read_ok", True) and same_owner
+    if not same_owner:
         public.update(plan=None, details=None, usage_errors=["正在同步当前账号，可点击立即刷新"])
     with database.connect() as db:
         cards = [dict(r) for r in db.execute("SELECT id,source,created_at,expires_at,used_at,removed_at FROM cards WHERE owner=? ORDER BY id DESC", (owner,))]
@@ -114,14 +143,19 @@ def state():
         auto = db.execute("""SELECT * FROM snapshots WHERE scope!='manual' AND owner=?
             AND ts=(SELECT max(ts) FROM snapshots WHERE scope!='manual' AND owner=?)
             AND reset_at>? ORDER BY id DESC""", (owner, owner, now)).fetchall()
+        if auto and auto[0]["scope"] == "budget" and (owner != "local" or not cfg.monthly_budget_usd):
+            auto = []
         official = auto[0]["official_cards"] if auto else None
         rows = [manual] if manual and manual["reset_at"] > now else auto
+        # An expired refresh must not produce live recommendations from old samples.
+        stale = bool(rows and rows[0]["scope"] != "manual" and (
+            not fresh or now - rows[0]["ts"] > cfg.interval_minutes * 120 + 60))
         windows = []
         for row in rows:
             w = dict(row)
             w.pop("owner")
             history = db.execute("""SELECT * FROM snapshots WHERE scope=? AND ts>=? AND owner=?
-                                  ORDER BY id DESC""", (w["scope"], now - 86400, owner)).fetchall()
+                                  AND label=? ORDER BY id DESC""", (w["scope"], now - 86400, owner, w["label"])).fetchall()
             rate = advisor.burn_rate(history)
             hours = (w["reset_at"] - now) / 3600
             pct = w["remaining_pct"]
@@ -131,13 +165,28 @@ def state():
             count = usable if official is None else official
             budget = w["scope"] == "budget"
             rec = advisor.advise(pct, hours, rate, 0 if budget else count, notice and not budget and pct > 0)
+            if budget:
+                if rec["title"] == "按预算使用":
+                    rec["reason"] = f"距本月预算刷新还有 {hours / 24:.1f} 天。"
+                if rec["title"] == "省流降级模式":
+                    rec["action"] = "控制 API 调用费用，按本月剩余预算安排任务。"
             w.update(burn_rate_per_hour=rate, hours_to_reset=hours, advice=rec)
             windows.append(w)
-    # 任一窗口可能卡住任务，优先显示最早耗尽的风险。
-    priority = {"省流降级模式": 0, "最佳用卡时机": 0, "按预算使用": 1, "节奏健康": 2, "放开用": 3}
-    windows.sort(key=lambda w: (priority[w["advice"]["title"]],
-                                w["advice"]["hours_to_empty"] if w["advice"]["hours_to_empty"] is not None else float("inf")))
-    return dict(**public, windows=windows, available_cards=len(active), official_cards=official,
+    pending = login.lock.locked()
+    needs_login = not cfg.offline and (owner == "local" or "订阅登录已过期" in public["usage_errors"])
+    if (needs_login and not (windows and windows[0]["scope"] == "budget")) or pending:
+        download = not login.executable()
+        public["login"] = dict(busy=pending, download=download, supported=bool(login.asset or not download),
+                               message=login.message or ("登录已过期" if owner != "local" else "登录后自动显示套餐和额度"))
+    note, missing = advisor.plan_info(public.get("plan"), windows)
+    public.update(plan_note=note, missing_window=missing)
+    advisor.prioritize(windows, missing)
+    if stale:
+        for w in windows:
+            w["advice"] = dict(title="等待读数更新", reason="当前显示上次成功读取的余额。",
+                               action="请刷新确认最新额度后再决定是否用卡或开始大任务。",
+                               hours_to_empty=None, daily_budget_pct=None)
+    return dict(**public, stale=stale, windows=windows, available_cards=len(active), official_cards=official,
                 wechat=any(u.startswith("schan://") for u in cfg.apprise_urls),
                 cards=cards, events=events, sources=list(cfg.rss_sources),
                 tibo_reset=upcoming, has_recent_reset_notice=notice, refreshing=usage_lock.locked() or radar_lock.locked(),

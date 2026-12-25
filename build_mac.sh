@@ -20,7 +20,7 @@ iconutil -c icns "$work/Pulse.iconset"
 python -m PyInstaller --noconfirm --windowed --onedir --name "Codex Pulse" \
   --osx-bundle-identifier com.cheesecatlab.codexpulse --icon "$work/Pulse.icns" \
   --workpath "$work/build" --specpath "$work" --distpath "$work/bundle" \
-  --add-data "$PWD/config.example.yaml:." --add-data "$PWD/web/index.html:web" \
+  --add-data "$PWD/config.example.yaml:." --add-data "$PWD/web/index.html:web" --add-data "$PWD/web/default.jpg:web" \
   --add-data "$PWD/LICENSE:." --collect-all apprise --copy-metadata apscheduler \
   --hidden-import uvicorn.lifespan.on --hidden-import uvicorn.protocols.http.h11_impl \
   --hidden-import uvicorn.loops.asyncio --exclude-module pytest "$PWD/mac_app.py"

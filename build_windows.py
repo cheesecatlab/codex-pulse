@@ -1,5 +1,7 @@
 """Build the per-user x64 MSI using CPython 3.12 and PyInstaller."""
+import win32com.client
 import sys
+import uuid
 import subprocess
 import tempfile
 from pathlib import Path
@@ -7,8 +9,8 @@ import msilib as m
 from msilib import schema, sequence
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.1.1"
-PRODUCT = "{F6ECF149-2233-4677-B1E7-5C3C23B9C450}"
+VERSION = "0.1.13"
+PRODUCT = "{550DA2C4-273F-478D-A986-C66BA3E4168C}"
 UPGRADE = "{788D721D-083C-4A7C-A5FB-41BD0E9115F5}"
 
 
@@ -18,8 +20,22 @@ def installer(exe, out):
     out.mkdir(parents=True, exist_ok=True)
     target = out / f"Codex-Pulse-{VERSION}-x64.msi"
     db = m.init_database(str(target), schema, "Codex Pulse", PRODUCT, VERSION, "cheesecatlab")
+    # Set the MSI string pool to Simplified Chinese before adding localized controls.
+    db.Commit()
+    db.Close()
+    with tempfile.TemporaryDirectory() as folder:
+        table = Path(folder) / "codepage.idt"
+        table.write_bytes(b"\r\n\r\n936\t_ForceCodepage\r\n")
+        package = win32com.client.Dispatch("WindowsInstaller.Installer").OpenDatabase(str(target), 1)
+        package.Import(folder, table.name)
+        package.Commit()
+        del package
+    db = m.OpenDatabase(str(target), m.MSIDBOPEN_TRANSACT)
     # Standard per-user installation. No elevation, service or shell custom actions.
-    m.add_data(db, "InstallExecuteSequence", sequence.InstallExecuteSequence)
+    # Remove the previous unversioned EXE after InstallInitialize, before copying files.
+    m.add_data(db, "InstallExecuteSequence", [
+        (action, condition, 1501 if action == "RemoveExistingProducts" else order)
+        for action, condition, order in sequence.InstallExecuteSequence])
     m.add_data(db, "InstallUISequence", [r for r in sequence.InstallUISequence if r[2] > 0])
     m.add_data(db, "Property", [
         ("UpgradeCode", UPGRADE), ("ARPNOMODIFY", "1"), ("INSTALLLEVEL", "1"),
@@ -33,18 +49,21 @@ def installer(exe, out):
     m.add_data(db, "Directory", [
         ("TARGETDIR", None, "SourceDir"), ("LocalAppDataFolder", "TARGETDIR", "."),
         ("Programs", "LocalAppDataFolder", "Programs"),
-        ("INSTALLDIR", "Programs", "PULSE|Codex Pulse"),
+        ("PulseRoot", "Programs", "PULSE|Codex Pulse"),
+        ("INSTALLDIR", "PulseRoot", VERSION),
         ("DesktopFolder", "TARGETDIR", "."), ("ProgramMenuFolder", "TARGETDIR", "."),
         ("StartupFolder", "TARGETDIR", ".")])
     m.add_data(db, "Feature", [("Pulse", None, "Codex Pulse", None, 1, 1, "INSTALLDIR", 0)])
+    # Each version has a distinct key path and therefore its own component ID.
+    app_id = "{" + str(uuid.uuid5(uuid.UUID(UPGRADE), VERSION)).upper() + "}"
     m.add_data(db, "Component", [
-        ("App", "{18B54BB2-907A-4071-93DF-1F381B62BC55}", "INSTALLDIR", 256, None, "PulseExe"),
+        ("App", app_id, "INSTALLDIR", 256, None, "PulseExe"),
         ("Links", "{2B766F22-7360-4770-94A9-36B93CF069AC}", "INSTALLDIR", 260,
          "NOT SKIPSHORTCUTS", "LinkMarker")])
     m.add_data(db, "Registry", [
         ("LinkMarker", 1, r"Software\cheesecatlab\CodexPulse", "Shortcuts", VERSION, "Links")])
     m.add_data(db, "FeatureComponents", [("Pulse", "App"), ("Pulse", "Links")])
-    cab = m.CAB("pulse.cab")
+    cab = m.CAB(f"pulse-{VERSION}.cab")
     cab.append(str(exe), exe.name, "PulseExe")
     m.add_data(db, "File", [("PulseExe", "App", "PULSE.EXE|CodexPulse.exe",
                              exe.stat().st_size, None, None, 512, 1)])
@@ -52,10 +71,16 @@ def installer(exe, out):
         (folder+"Link", folder, "PULSE|Codex Pulse Desktop", "Links", "[#PulseExe]",
          None, "Codex Pulse", None, None, None, 1, "INSTALLDIR")
         for folder in ("DesktopFolder", "ProgramMenuFolder", "StartupFolder")])
-    dialog = m.Dialog(db, "Finish", 50, 50, 278, 95, 3, "Codex Pulse", "OK", "OK", "OK")
-    dialog.text("Message", 14, 16, 250, 40, 3, "Setup complete. Open Codex Pulse Desktop from your desktop or Start menu.")
-    dialog.pushbutton("OK", 190, 62, 72, 20, 3, "OK", "OK").event("EndDialog", "Return")
-    m.add_data(db, "InstallUISequence", [("Finish", "NOT REMOVE", -1)])
+    # Type 18 runs the installed GUI directly. Async + Continue lets setup exit.
+    m.add_data(db, "CustomAction", [("OpenWidget", 18 | 64 | 128, "PulseExe", None)])
+    dialog = m.Dialog(db, "Finish", 50, 50, 246, 82, 3, "Codex Pulse", "Open", "Open", "Later")
+    dialog.text("Message", 14, 15, 218, 22, 3, "Codex Pulse 已安装完成。")
+    launch = dialog.pushbutton("Open", 48, 46, 98, 22, 3, "立即打开浮窗", "Later")
+    launch.event("DoAction", "OpenWidget", ordering=1)
+    launch.event("EndDialog", "Return", ordering=2)
+    dialog.pushbutton("Later", 152, 46, 80, 22, 3, "稍后打开", "Open").event("EndDialog", "Return")
+    m.add_data(db, "InstallUISequence", [
+        ("Finish", "UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT ACTION = \"ADMIN\"", -1)])
     cab.commit(db)
     db.Commit()
     print(target)
@@ -66,6 +91,7 @@ if __name__ == "__main__":
         subprocess.run([sys.executable, "-m", "PyInstaller", "--onefile", "--windowed",
                         "--name", "CodexPulse", "--workpath", tmp+"/work", "--distpath",
                         tmp+"/app", "--specpath", tmp, "--add-data", f"{ROOT}/config.example.yaml;.",
+                        "--add-data", f"{ROOT}/web/default.jpg;web",
                         "--add-data", f"{ROOT}/web/index.html;web", "--add-data", f"{ROOT}/LICENSE;.",
                         "--collect-all", "apprise", "--collect-data", "tzdata", "--copy-metadata",
                         "apscheduler", "--hidden-import", "uvicorn.lifespan.on", "--hidden-import",

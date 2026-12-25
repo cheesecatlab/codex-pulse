@@ -21,15 +21,20 @@ import pywintypes
 
 import win32api
 import win32gui
+import win32event
 
 import launch
-from core.config import DATA
+from core.advisor import compact_pct
+from core.config import DATA, ROOT
+
+DEFAULT_BG = ROOT / "web/default.jpg"
 
 TITLE = "Codex Pulse · 桌面浮窗"
 if launch.port != 8765:
     TITLE += f" ({launch.port})"
 PREFS = DATA / "widget.json"
-BG, FG, MINT, MUTED = "#103c34", "#f5fff9", "#88efba", "#bad6cd"
+BG, FG, ACCENT, MUTED = "#202c39", "#f8fafc", "#a9cce8", "#dee8f1"
+TOOLBAR, PRIMARY, INK = "#e5eaf0", "#2e506e", "#172330"
 
 
 def read_status():
@@ -60,9 +65,11 @@ def background(path, width, height):
         raise ValueError
     dx = max(0, (w - max(1, h * width // height)) // 2)
     dy = max(0, (h - max(1, w * height // width)) // 2)
+    # Keep the bear visible in the landscape viewport without stretching the artwork.
+    top = int(dy * 1.08) if src == DEFAULT_BG and height > width / 2 else dy
     editor = win32com.client.Dispatch("WIA.ImageProcess")
     for name, options in [
-        ("Crop", dict(Left=dx, Right=dx, Top=dy, Bottom=dy)),
+        ("Crop", dict(Left=dx, Right=dx, Top=top, Bottom=2*dy-top)),
         ("Scale", dict(MaximumWidth=width, MaximumHeight=height, PreserveAspectRatio=False)),
         ("Convert", dict(FormatID="{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}")),
     ]:
@@ -103,6 +110,8 @@ class Widget:
         self.fold_btn = self.button(root, "收起", self.toggle)
         self.pin_btn = self.button(root, "", self.pin)
         self.open_btn = self.button(root, "看板 ↗", self.open)
+        self.open_btn.configure(bg=PRIMARY, fg=FG, highlightbackground=PRIMARY, highlightcolor=INK)
+        self.login_btn = self.button(root, "登录 Codex ↗", self.login)
         self.bg_btn = self.button(root, "背景", self.menu)
         self.popup = tk.Menu(root, tearoff=False)
         self.popup.add_command(label="选择背景图片…", command=self.choose)
@@ -135,7 +144,7 @@ class Widget:
 
     def change(self, path):
         try:
-            photo = background(path, self.width, self.height) if path else None
+            photo = background(path or DEFAULT_BG, self.width, self.height)
         except (OSError, ValueError, pywintypes.com_error, tk.TclError):
             messagebox.showwarning("无法打开图片", "请选择本地 JPG、PNG 或 BMP，最大 32 MB、5000 万像素。", parent=self.root)
             return
@@ -145,9 +154,9 @@ class Widget:
 
     def button(self, parent, text, command, size=12):
         b = tk.Button(parent, text=text, command=command, cursor="hand2", relief="flat",
-                      fg=MUTED, bg=BG, activebackground="#23584b", activeforeground=FG,
-                      bd=0, highlightthickness=1, highlightbackground=BG, highlightcolor=MINT,
-                      padx=self.px(6), pady=self.px(2), font=("Microsoft YaHei UI", -self.px(size)))
+                      fg=INK, bg=TOOLBAR, activebackground="#cbd8e5", activeforeground=INK,
+                      bd=0, highlightthickness=1, highlightbackground=TOOLBAR, highlightcolor=PRIMARY,
+                      padx=self.px(6), pady=self.px(2), font=("Microsoft YaHei UI", -self.px(size), "bold"))
         return b
 
     def move(self, x, y):
@@ -159,7 +168,7 @@ class Widget:
     def layout(self):
         self.height = self.px(52 if self.compact else 218)
         self.root.attributes("-topmost", self.pinned)
-        self.pin_btn.configure(text="已置顶" if self.pinned else "置顶", fg=MINT if self.pinned else MUTED)
+        self.pin_btn.configure(text="已置顶" if self.pinned else "置顶", fg=PRIMARY if self.pinned else INK)
         self.quit_btn.place(x=self.px(279), y=self.px(10), width=self.px(26), height=self.px(30))
         self.fold_btn.place(x=self.px(231), y=self.px(10), width=self.px(48), height=self.px(30))
         if self.compact:
@@ -169,12 +178,14 @@ class Widget:
         else:
             self.pin_btn.place(x=self.px(177), y=self.px(10), width=self.px(54), height=self.px(30))
             self.bg_btn.place(x=self.px(133), y=self.px(10), width=self.px(44), height=self.px(30))
-            self.open_btn.place(x=self.px(231), y=self.px(145), width=self.px(68), height=self.px(29))
-        if self.path:
+            self.open_btn.place(x=self.px(245), y=self.px(148), width=self.px(58), height=self.px(29))
+        self.photo = None
+        for src in ([self.path, DEFAULT_BG] if self.path else [DEFAULT_BG]):
             try:
-                self.photo = background(self.path, self.width, self.height)
+                self.photo = background(src, self.width, self.height)
+                break
             except (OSError, ValueError, pywintypes.com_error, tk.TclError):
-                self.photo = None
+                continue
         self.fold_btn.configure(text="展开" if self.compact else "收起")
         self.move(self.x, self.y)
         self.root.update_idletasks()
@@ -217,6 +228,24 @@ class Widget:
     def open(self):
         webbrowser.open(launch.url)
 
+    def login(self):
+        info = self.data.get("login")
+        if not info or info["busy"]:
+            return
+        if info["download"] and not messagebox.askokcancel(
+                "官方 Codex 登录", "需要从 OpenAI 官方 GitHub 下载约 140 MB 的登录组件。校验后将打开浏览器，登录本机 Codex。"):
+            return
+        from urllib.request import Request
+        body = json.dumps({"download": info["download"]}).encode()
+        request = Request(launch.url + "api/login", body,
+                          {"Content-Type": "application/json", "X-Pulse": "1"})
+        try:
+            with launch.opener.open(request, timeout=3) as response:
+                self.data = json.load(response)
+            self.render()
+        except (OSError, ValueError):
+            messagebox.showwarning("登录", "无法启动登录，请打开看板重试。")
+
     def fetch(self):
         self.future = self.pool.submit(read_status)
         self.root.after(100, self.finish)
@@ -230,7 +259,7 @@ class Widget:
         except (OSError, RuntimeError, ValueError):
             self.data = {"usage_errors": ["服务未连接，正在重试"]}
         self.render()
-        self.root.after(15000, self.fetch)
+        self.root.after(2000 if self.data.get('login') else 15000, self.fetch)
 
     def render(self):
         d = self.data
@@ -265,39 +294,68 @@ class Widget:
             samples = [self.photo.get(self.width*i//10, self.height*j//6)
                        for i in range(1, 10) for j in range(1, 6)]
             light = sum(.299*r + .587*g + .114*b for r, g, b in samples) > 145*len(samples)
-        ink = {FG: "#102e35", MUTED: "#25434c", MINT: "#006553", "#ffdc93": "#8a4700"} if light else {}
+        ink = {FG: INK, MUTED: "#334455", ACCENT: PRIMARY, "#ffdc93": "#802300"} if light else {}
         canvas.create_line(*[p(n) for n in (14,25,19,25,23,16,27,33,31,22,33,25,36,25)],
-                           fill=ink.get(MINT, MINT), width=p(2), joinstyle="round")
+                           fill=ink.get(ACCENT, ACCENT), width=p(2), joinstyle="round")
         def label(x, y, text, size=12, color=MUTED, bold=False, anchor="w"):
             canvas.create_text(p(x), p(y), text=text, fill=ink.get(color, color), anchor=anchor,
                                font=("Microsoft YaHei UI", -p(size), "bold" if bold else "normal"))
 
         w = next(iter(d.get("windows", [])), None)
         state = "暂无额度" if d else "连接中"
-        stale = any("订阅" in error for error in d.get("usage_errors", []))
+        stale = d.get("stale", False)
         if w:
             pct = w["remaining_pct"]
             timer = countdown(w["reset_at"] - time.time())
             stale = stale and w["scope"] != "manual"
             state = f"{pct:g}%   ·   " + ("缓存读数" if stale else timer)
+        dual = len(d.get("windows", [])) > 1
+        login = d.get("login")
+        self.login_btn.place_forget()
         if self.compact:
-            label(43, 25, state, 13, FG, True)
+            if login and not w:
+                state = "展开登录 Codex"
+            if dual:
+                state = "  ".join(x["label"].replace("额度", "").replace(" ", "") +
+                                  " " + compact_pct(x["remaining_pct"]) for x in d["windows"][:2])
+                if stale:
+                    state = "缓存 " + state
+            label(43, 25, state, 11 if dual else 13, FG, True)
             return
         label(41, 25, "Codex Pulse", 13, FG, True)
-        label(17, 192, "Tibo  ·  "+hint, 12, "#ffdc93" if preview else MUTED)
+        label(17, 192, "Tibo  ·  "+hint, 12, "#ffdc93" if preview else FG, True)
+        if login and not w:
+            label(18, 73, "连接你的 Codex", 19, FG, True)
+            label(18, 111, login["message"] if login["supported"] else "请先安装官方 Codex CLI")
+            self.login_btn.configure(text="等待中…" if login["busy"] else "登录 Codex ↗",
+                                     state="disabled" if login["busy"] or not login["supported"] else "normal")
+            self.login_btn.place(x=p(15), y=p(143), width=p(130), height=p(32))
+            return
         if not w:
             label(18, 79, state, 20, FG, True)
             label(18, 122, " · ".join(d.get("usage_errors", []))[:21])
             return
-        label(17, 73, f"{pct:g}%", 35, FG, True)
-        label(298, 75, "自然刷新  "+timer, 13, MUTED, anchor="e")
-        canvas.create_rectangle(p(18), p(104), p(296), p(111), fill="#316057", outline="")
-        canvas.create_rectangle(p(18), p(104), p(18+278*pct/100), p(111), fill=MINT if pct>15 else "#ffbf83", outline="")
+        bar, warning = ("#496e91", "#b54716") if light else (ACCENT, "#ffbf83")
+        if dual:
+            for i, x in enumerate(d["windows"][:2]):
+                y = 59 + i*37
+                value = x["remaining_pct"]
+                label(18, y, f"{x['label']}  {value:g}%", 13, FG, True)
+                label(296, y, countdown(x["reset_at"] - time.time())+" 后刷新", 12, FG, True, anchor="e")
+                canvas.create_rectangle(p(18), p(y+12), p(296), p(y+17), fill="#cbd5df" if light else "#536376", outline="")
+                canvas.create_rectangle(p(18), p(y+12), p(18+278*value/100), p(y+17),
+                                        fill=bar if value>15 else warning, outline="")
+        else:
+            label(17, 73, f"{pct:g}%", 35, FG, True)
+            label(298, 75, "自然刷新  "+timer, 13, FG, True, anchor="e")
+            canvas.create_rectangle(p(18), p(104), p(296), p(111), fill="#cbd5df" if light else "#536376", outline="")
+            canvas.create_rectangle(p(18), p(104), p(18+278*pct/100), p(111), fill=bar if pct>15 else warning, outline="")
         cards = d["official_cards"]
         plan = (d.get("plan") or "").upper()[:14]
         source = f"官方卡 {cards} 张" if cards is not None else f"台账 {d['available_cards']} 张"
-        info = " · ".join(filter(None, [plan, w["label"], source, "缓存" if stale else ""]))
-        label(18, 129, info)
+        focus = "关注" + w["label"].replace("额度", "") if dual else w["label"]
+        info = " · ".join(filter(None, [plan, focus, source, "缓存" if stale else ""]))
+        label(18, 129, info, 12, FG, True)
         rec = w["advice"]
         budget = rec.get("daily_budget_pct")
         title = rec["title"]
@@ -305,7 +363,15 @@ class Widget:
             title = f"24 小时建议用量 {budget:.1f}%"
         elif rec["reason"].startswith("正在积累"):
             title = "消耗速率采样中"
-        label(18, 159, title, 13, MINT, True)
+        if login and stale:
+            self.login_btn.configure(text="等待中…" if login["busy"] else "重新登录 Codex ↗",
+                                     state="disabled" if login["busy"] else "normal")
+            self.login_btn.place(x=p(15), y=p(143), width=p(150), height=p(32))
+        elif d.get("missing_window"):
+            short = f"24h 建议 {budget:.1f}%" if title.startswith("24 小时") else title
+            label(18, 159, d["missing_window"].split("，")[0]+" · "+short, 11, "#ffdc93", True)
+        else:
+            label(18, 159, title, 13, ACCENT, True)
 
     def close(self):
         self.pool.shutdown(wait=False)
@@ -314,10 +380,13 @@ class Widget:
 
 if __name__ == "__main__":
     ctypes.windll.user32.SetProcessDPIAware()
+    # Keep the handle alive while Tk starts, before the window can be found.
+    instance = win32event.CreateMutex(None, False, rf"Local\CodexPulse.Widget.{launch.port}")
+    already_running = win32api.GetLastError() == 183  # ERROR_ALREADY_EXISTS
     previous = win32gui.FindWindow(None, TITLE)
     if previous:
         win32gui.BringWindowToTop(previous)
-    else:
+    elif not already_running:
         root = tk.Tk()
         try:
             widget = Widget(root)

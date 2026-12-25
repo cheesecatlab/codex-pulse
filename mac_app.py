@@ -5,6 +5,14 @@ import time
 import webbrowser
 
 import launch
+from core.advisor import compact_pct
+
+
+def window_line(w, now):
+    mins = max(0, (int(w["reset_at"] - now) + 59) // 60)
+    days, mins = divmod(mins, 1440)
+    timer = (f"{days}天 " if days else "") + f"{mins//60:02}:{mins%60:02}"
+    return f"{w['label']}  {w['remaining_pct']:g}%   ·   {timer} 后重置"
 
 
 def summary(state, now):
@@ -15,10 +23,7 @@ def summary(state, now):
     pct = f"{w['remaining_pct']:g}%"
     if w["reset_at"] <= now:
         return "Pulse —", "等待刷新", "请稍后查看最新读数", ""
-    stale = w["scope"] != "manual" and any("订阅" in e for e in state["usage_errors"])
-    mins = (int(w["reset_at"] - now) + 59) // 60
-    days, mins = divmod(mins, 1440)
-    timer = (f"{days}天 " if days else "") + f"{mins//60:02}:{mins%60:02}"
+    stale = w["scope"] != "manual" and state.get("stale", False)
     label = "缓存" if stale else "手动" if w["scope"] == "manual" else "Codex"
     cards = state["official_cards"]
     info = f"官方卡 {cards} 张" if cards is not None else f"台账 {state['available_cards']} 张"
@@ -26,9 +31,15 @@ def summary(state, now):
         info = "费用估算"
     advice = w["advice"]
     daily = advice["daily_budget_pct"]
-    hint = advice["title"] if daily is None else f"24 小时建议用量 {daily:.1f}%"
-    return (f"{label} {pct}", f"{pct}   ·   {timer} 后重置",
-            f"{(state.get('plan') or '').upper()}  {w['label']}  ·  {info}".strip(),
+    hint = f"24 小时建议用量 {daily:.1f}%" if advice["title"] == "按预算使用" else advice["title"]
+    title = f"{label} {pct}"
+    if len(state["windows"]) > 1:
+        title = ("缓存 " if stale else "") + " · ".join(
+            x["label"].replace("额度", "").replace(" ", "") + " " + compact_pct(x["remaining_pct"])
+            for x in state["windows"][:2])
+        info += "  ·  关注" + w["label"].replace("额度", "")
+    return (title, window_line(w, now),
+            f"{(state.get('plan') or '').upper()}  ·  {info}".strip(" ·"),
             "缓存读数，请检查登录或网络" if stale else hint)
 
 
@@ -89,39 +100,50 @@ def run():
             self.photo = ui.NSImageView.alloc().initWithFrame_(view.bounds())
             self.photo.setImageScaling_(ui.NSImageScaleProportionallyUpOrDown)
             view.addSubview_(self.photo)
-            path = defaults.stringForKey_("PulseBackground")
-            if path:
-                self.photo.setImage_(ui.NSImage.alloc().initWithContentsOfFile_(path))
+            view.setWantsLayer_(True)
+            view.layer().setMasksToBounds_(True)
             self.labels = []
-            for y, size in [(158,22),(124,14),(90,16),(56,13)]:
+            for y, size in [(183,16),(153,15),(122,14),(90,16),(56,13)]:
                 field = ui.NSTextField.labelWithString_("")
                 field.setFrame_(NSMakeRect(16,y,320,35))
                 field.setFont_(ui.NSFont.boldSystemFontOfSize_(size))
                 field.setTextColor_(ui.NSColor.whiteColor())
-                shadow = ui.NSShadow.alloc().init()
-                shadow.setShadowColor_(ui.NSColor.blackColor())
-                shadow.setShadowBlurRadius_(4)
-                field.setShadow_(shadow)
                 view.addSubview_(field)
                 self.labels.append(field)
+            path = defaults.stringForKey_("PulseBackground")
+            self.show_background(ui.NSImage.alloc().initWithContentsOfFile_(path) if path else None)
             button = ui.NSButton.buttonWithTitle_target_action_("打开看板 ↗", self, "dashboard:")
             button.setFrame_(NSMakeRect(12,14,128,34))
             view.addSubview_(button)
+            self.loginButton = ui.NSButton.buttonWithTitle_target_action_("登录 Codex ↗", self, "signIn:")
+            self.loginButton.setFrame_(NSMakeRect(155,14,178,34))
+            view.addSubview_(self.loginButton)
             if not defaults.boolForKey_("PulseHidden"):
                 panel.orderFrontRegardless()
             self.tick_(None)
             self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-                15, self, "tick:", None, True)
+                3, self, "tick:", None, True)
 
         def tick_(self, sender):
             try:
                 data = state()
-                title, amount, plan, hint = summary(data, int(time.time()))
+                self.loginInfo = data.get("login")
+                self.loginButton.setHidden_(not self.loginInfo)
+                if self.loginInfo:
+                    self.loginButton.setEnabled_(not self.loginInfo["busy"] and self.loginInfo["supported"])
+                    self.loginButton.setTitle_("等待中…" if self.loginInfo["busy"] else "登录 Codex ↗")
+                now = int(time.time())
+                title, amount, plan, hint = summary(data, now)
+                windows = data["windows"]
+                extra = window_line(windows[1], now) if len(windows) > 1 else data.get("missing_window", "")
+                if self.loginInfo and not windows:
+                    amount, plan = "连接你的 Codex", self.loginInfo["message"]
                 radar = "Tibo  ·  " + radar_text(data)
             except Exception:
+                extra = ""
                 title, amount, plan, hint, radar = "Pulse —", "同步失败", "请打开看板检查", "", ""
             self.item.button().setTitle_(title)
-            for label, text in zip(self.labels, (amount, plan, hint, radar)):
+            for label, text in zip(self.labels, (amount, extra, plan, hint, radar)):
                 label.setStringValue_(text)
                 label.setToolTip_(text)
 
@@ -143,8 +165,47 @@ def run():
                 self.panel.orderFrontRegardless()
             defaults.setBool_forKey_(hidden, "PulseHidden")
 
+        def signIn_(self, sender):
+            from main import start_login, LoginRequest, HTTPException
+            if not self.loginInfo:
+                return
+            download = self.loginInfo["download"]
+            if download:
+                alert = ui.NSAlert.alloc().init()
+                alert.setMessageText_("下载官方 Codex 组件并登录？")
+                alert.setInformativeText_("将从 OpenAI 官方 GitHub 下载约 140 MB，校验后打开浏览器。")
+                alert.addButtonWithTitle_("继续")
+                alert.addButtonWithTitle_("取消")
+                if alert.runModal() != ui.NSAlertFirstButtonReturn:
+                    return
+            try:
+                start_login(LoginRequest(download=download))
+            except HTTPException:
+                ui.NSBeep()
+            self.tick_(None)
+
         def dashboard_(self, sender):
             webbrowser.open(launch.url)
+
+        @objc.python_method
+        def show_background(self, image):
+            from core.config import ROOT
+            custom = bool(image and image.isValid())
+            bounds = self.panel.contentView().bounds()
+            if not custom:
+                image = ui.NSImage.alloc().initWithContentsOfFile_(str(ROOT / "web/default.jpg"))
+                if image:
+                    width = bounds.size.width
+                    height = width * image.size().height / image.size().width
+                    bounds = NSMakeRect(0, (bounds.size.height - height) * .46, width, height)
+            self.photo.setFrame_(bounds)
+            self.photo.setImage_(image)
+            for field in self.labels:
+                field.setTextColor_(ui.NSColor.whiteColor() if custom or not image else ui.NSColor.blackColor())
+                shadow = ui.NSShadow.alloc().init()
+                shadow.setShadowColor_(ui.NSColor.blackColor())
+                shadow.setShadowBlurRadius_(4)
+                field.setShadow_(shadow if custom else None)
 
         def choose_(self, sender):
             picker = ui.NSOpenPanel.openPanel()
@@ -153,13 +214,13 @@ def run():
                 path = picker.URL().path()
                 image = ui.NSImage.alloc().initWithContentsOfFile_(path)
                 if image and image.isValid():
-                    self.photo.setImage_(image)
+                    self.show_background(image)
                     defaults.setObject_forKey_(path, "PulseBackground")
                 else:
                     ui.NSBeep()
 
         def reset_(self, sender):
-            self.photo.setImage_(None)
+            self.show_background(None)
             defaults.removeObjectForKey_("PulseBackground")
 
         def quit_(self, sender):

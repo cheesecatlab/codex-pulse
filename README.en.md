@@ -12,6 +12,17 @@ With 75% left and five days until reset, how much can you use today? The widget 
 
 ![Collapse, expand and open the dashboard using sample data](docs/assets/demo.gif)
 
+## Windows quick start
+
+1. **Install** the .msi file from the release page under Assets. Close the old widget before upgrading.
+2. **Open the widget.** Choose 立即打开浮窗 to launch now or 稍后打开 to launch later from the Codex Pulse Desktop shortcut. If the app can read your local Codex session, it shows your quota automatically.
+3. **If prompted, click 登录 Codex** and finish signing in on the official OpenAI page. The widget updates automatically.
+
+No configuration files, API keys or Python installation required. If the Codex CLI is missing, the app asks before downloading and verifying the official component (about 140 MB). This signs you into the local Codex client and can change its account. A browser-only ChatGPT session is separate. Keychain-only credentials are not supported. Never paste passwords or verification codes into Pulse.
+
+<details>
+<summary>macOS beta installation and limitations</summary>
+
 ## macOS beta
 
 1. Sign in to Codex on the Mac. Sign in to GitHub, open the latest successful [Mac build](https://github.com/cheesecatlab/codex-pulse/actions/workflows/mac.yml) and download the **ARM64** artifact for Apple Silicon or **X64** for Intel. Artifacts expire after 14 days.
@@ -22,13 +33,13 @@ The bundle stores data under `~/Library/Application Support/Codex Pulse/`. Autom
 
 From a Python 3.12 virtual environment on macOS, run `python -m pip install -r requirements.txt pyobjc-framework-Cocoa`, then `python mac_app.py`. To build a DMG, also install PyInstaller and run `bash build_mac.sh`. The build runs an isolated offline smoke test.
 
-## Windows quick start
-
-1. Sign in to Codex on your PC.
-2. Open Assets on the release page and run the .msi installer. Python is bundled. Close any previous widget before upgrading.
-3. Launch **Codex Pulse Desktop**. Select 看板 for the dashboard. The interface is in Chinese. Allow a few seconds for the first reading.
+</details>
 
 ## What to look for
+
+### Plan-aware windows
+
+Plus and Business Standard typically have both five-hour and weekly limits. The same work can affect both, with independent reset times. Never add these percentages. Pro and Business Premium generally use weekly limits and Go uses a monthly allowance. The app uses the windows actually returned, including on Free and custom workspaces. It cannot infer unreported workspace credits or model limits. The widget shows up to two windows and the dashboard lists all primary windows. A reported reset card count of zero overrides the local ledger. See [OpenAI reset rules](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex).
 
 - **Quota windows** — Codex Pulse reads the limits reported for your current account. The widget prioritizes the window most at risk of running out. The local dashboard shows each window separately.
 - **Pacing** — The budget can stay the same across days. After using 15 points, 60% over four days still gives you 15 points per day. The planner uses recent readings and local rules, with no LLM calls.
@@ -45,6 +56,9 @@ Drag the header to move it. Use Ctrl+M to collapse, Ctrl+O to open the dashboard
 
 This independent MIT-licensed project is unaffiliated with OpenAI. History stays in local SQLite. Subscription queries use your existing Codex credentials to read usage from ChatGPT. The endpoint can change. Public feeds are external and public post text goes to Google Translate. Optional WeChat notifications use ServerChan. Keep the local configuration private, as notification keys are stored in plain text.
 
+<details>
+<summary>Optional configuration and source installation</summary>
+
 Installed data lives under `%LOCALAPPDATA%\CodexPulse`. For source runs, copy `config.example.yaml` to `config.yaml` to override defaults. Use `offline: true` for manual testing without backend network requests. The browser may fetch CSS from a CDN. Optional ccusage estimates require Node.js and execute an npm package. Estimates are not invoices.
 
 ## Run from source
@@ -59,3 +73,5 @@ python main.py
 Open http://127.0.0.1:8765 locally. Run only one instance. For the Windows widget use `start-widget.cmd` instead. See the [Chinese technical guide](README.md#配置) for feeds, notifications, API routes, tests and credits.
 
 Please remove credentials and personal information from bug reports.
+
+</details>

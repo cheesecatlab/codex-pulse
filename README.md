@@ -12,23 +12,30 @@
 
 ![收起浮窗、展开并打开看板，使用示例数据](docs/assets/demo.gif)
 
-## macOS 测试版
+## 第一次用，只需三步
 
-1. 先在 Mac 上登录 Codex。打开 [Mac 构建页](https://github.com/cheesecatlab/codex-pulse/actions/workflows/mac.yml)，登录 GitHub，选择最近一次成功的运行。在 **Artifacts** 下，M 系列选 **ARM64**，Intel 选 **X64**。测试包保留 14 天。
-2. 解压后打开 DMG，把 **Codex Pulse** 拖到「应用程序」。测试版仅做本机签名，未经 Apple 公证，系统可能拦截启动。请核对下载来源和随包 SHA-256，不要关闭系统安全保护。
-3. 点击屏幕顶部的余量，选择显示或隐藏浮窗、置顶、更换背景、打开看板或退出。关闭浮窗后菜单栏仍在运行。需要随登录启动时，将应用加入系统的登录项。
+1. **下载安装**　从上方下载页的 Assets 里选择 `.msi`，双击安装。升级前先退出旧浮窗。
+2. **打开浮窗**　安装完成后点「立即打开浮窗」。选了「稍后打开」也可以双击桌面的 **Codex Pulse Desktop**。本机 Codex 已登录且可读取时，会直接显示额度。
+3. **按需登录**　如果看到「登录 Codex」，点一下，在浏览器的 OpenAI 官方页面完成登录。回到桌面，浮窗会自动显示套餐、剩余额度和重置倒计时。
 
-安装版的配置和台账位于 `~/Library/Application Support/Codex Pulse/`，可将配置模板复制为此处的 `config.yaml`。自动读取依赖本机 Codex 的 `auth.json`。仅存放于钥匙串的登录信息暂不支持，可先用看板手动校准。Mac 与 Windows 版截图的界面略有差异。
+**到这里就可以用了。** 无需配置文件、API Key 或 Python。首次使用若缺少 Codex 命令行组件，应用会先征得同意，再从 OpenAI 官方仓库下载约 140 MB 并校验。
 
-在 Mac 上从源码运行时，请在仓库根目录使用 Python 3.12 虚拟环境，执行 `python -m pip install -r requirements.txt pyobjc-framework-Cocoa`，再运行 `python mac_app.py`。构建 DMG 时另装 PyInstaller，运行 `bash build_mac.sh`。构建会在临时目录中离线启动应用并校验示例读数。
+<details>
+<summary>已经登录了 ChatGPT，为什么还要点一次登录？</summary>
 
-## Windows 三步打开浮窗
+浏览器和电脑上的 Codex 分别保存登录状态。从浮窗发起的[官方登录](https://developers.openai.com/codex/auth/)会连接本机 Codex，可能切换本机 Codex 的当前账号。请在官方页面选择正确的账号和工作区。不要在本工具里填写密码、粘贴验证码或上传凭证。若账号由组织管理、仅使用系统钥匙串或网络暂时不可用，可打开看板手动校准。
 
-1. 在电脑上登录 Codex。
-2. 在下载页的 Assets 下选择 .msi 文件，双击安装。已内置 Python，升级前请关闭旧版浮窗。
-3. 从桌面打开 **Codex Pulse Desktop**。点击「看板」查看详情。首次读取可能需要几秒。
+</details>
 
 ## 额度怎么分，卡什么时候用？
+
+### 套餐和窗口
+
+浮窗可并列展示两个窗口，完整数据在看板中。Plus 与 Business Standard 通常同时有 5 小时和 7 天限制，同一次任务可能消耗两者。各窗口有独立的百分比和重置时间，不能相加。短时额度紧张时，先看能否等自然刷新，仍要留意周额度。24 小时建议用量是对应窗口的百分点。
+
+Pro 与 Business Premium 通常看周额度，Go 看月额度。Free、其他工作区和未知套餐以账号实际读数为准。软件不会依据名称推算未返回的额度、固定消息数、组织点数或模型专项限额。API 预算与订阅分开。重置卡优先使用官方数量，包括明确返回的 0 张。
+
+参考 [OpenAI 用量说明](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) 和 [重置规则](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)。
 
 | 你关心的事 | 看哪里 |
 | --- | --- |
@@ -41,9 +48,27 @@
 
 ## 安装前了解一下
 
-这是芝士猫实验室开发的非官方开源工具。历史记录保存在本机。订阅查询使用本机 Codex 登录凭证向 ChatGPT 发起只读请求。雷达访问第三方公开源，公开帖子会发往 Google 翻译。微信推送需要自行配置。详见[配置](#配置)。
+这是芝士猫实验室开发的非官方开源工具。历史记录保存在本机。订阅查询使用本机 Codex 登录凭证向 ChatGPT 发起只读请求。雷达访问第三方公开源，公开帖子会发往 Google 翻译。微信推送需要自行配置。高级设置见下方折叠说明。
 
 反馈问题时，请遮住账号、凭证和推送密钥。
+
+<details>
+<summary>Mac 测试版安装与限制</summary>
+
+## macOS 测试版
+
+1. 先在 Mac 上登录 Codex。打开 [Mac 构建页](https://github.com/cheesecatlab/codex-pulse/actions/workflows/mac.yml)，登录 GitHub，选择最近一次成功的运行。在 **Artifacts** 下，M 系列选 **ARM64**，Intel 选 **X64**。测试包保留 14 天。
+2. 解压后打开 DMG，把 **Codex Pulse** 拖到「应用程序」。测试版仅做本机签名，未经 Apple 公证，系统可能拦截启动。请核对下载来源和随包 SHA-256，不要关闭系统安全保护。
+3. 点击屏幕顶部的余量，选择显示或隐藏浮窗、置顶、更换背景、打开看板或退出。关闭浮窗后菜单栏仍在运行。需要随登录启动时，将应用加入系统的登录项。
+
+安装版的配置和台账位于 `~/Library/Application Support/Codex Pulse/`，可将配置模板复制为此处的 `config.yaml`。自动读取依赖本机 Codex 的 `auth.json`。仅存放于钥匙串的登录信息暂不支持，可先用看板手动校准。Mac 与 Windows 版截图的界面略有差异。
+
+在 Mac 上从源码运行时，请在仓库根目录使用 Python 3.12 虚拟环境，执行 `python -m pip install -r requirements.txt pyobjc-framework-Cocoa`，再运行 `python mac_app.py`。构建 DMG 时另装 PyInstaller，运行 `bash build_mac.sh`。构建会在临时目录中离线启动应用并校验示例读数。
+
+</details>
+
+<details>
+<summary>高级选项与开发文档（普通用户可跳过）</summary>
 
 ## 安装与启动
 
@@ -78,11 +103,11 @@ python main.py
 
 ## Windows 桌面浮窗
 
-首次安装可双击 `start-widget.cmd`，需要已安装 Python 3.10+（带 Tk）或 uv。安装依赖需要网络，安装过程会显示命令窗口。完成后请双击项目目录中的 `Codex Pulse.lnk`，直接打开浮窗。移动项目目录后重新运行安装脚本即可更新快捷方式。
+仅源码运行时可双击 `start-widget.cmd`，需要已安装 Python 3.10+（带 Tk）或 uv。安装依赖需要网络，安装过程会显示命令窗口。完成后请双击项目目录中的 `Codex Pulse.lnk`，直接打开浮窗。移动项目目录后重新运行安装脚本即可更新快捷方式。
 
 点击「背景」或右键浮窗，选择本地 JPG、PNG 或 BMP 图片。也可按 Ctrl+B。图片居中裁剪并保留原亮度，文字颜色随背景明暗切换。仅在本机 widget.json 中保存路径，原图被移动时使用默认背景。选择「恢复默认背景」即可清除路径。
 
-在已安装依赖的虚拟环境中运行 `pythonw -B widget.py`。浮窗会启动或复用本机看板，每 15 秒读取看板状态，后台采集仍遵循配置间隔。多窗口账号优先展示看板选出的重点额度。时间显示为天数和小时:分钟。
+在已安装依赖的虚拟环境中运行 `pythonw -B widget.py`。浮窗会启动或复用本机看板，每 15 秒读取看板状态，后台采集仍遵循配置间隔。多窗口账号同时展示优先级最高的两个窗口。时间显示为天数和小时:分钟。
 
 拖动标题或数字即可移动，位置、置顶和收起状态保存在本机 widget.json。点击「看板」或收起后的余量数字可打开网页。Ctrl+M 切换收起，Ctrl+O 打开网页，Esc 或 × 仅关闭浮窗，后台监控继续运行。
 
@@ -104,7 +129,7 @@ python main.py
 
 模板并行配置 [Tibo 公开消息](https://codex-reset.com/api/feed) 和 [重置 RSS](https://whenreset.dev/api/reset-feed)，按 X 帖子 ID 去重。两者均为第三方来源，可能延迟或遗漏。JSON 源标记过期或抓取超过 2 小时会提示故障。@OpenAI 可通过自选 RSSHub 添加。请勿将以下占位地址直接用于监控。
 
-在看板的「设置微信推送」中打开 [Server 酱 Turbo](https://sct.ftqq.com/)，扫码绑定并在本机填写 SendKey。保存后新命中的公开帖子和链接将通过该服务推送。密钥明文保存在已忽略的 config.yaml 中，保存会重新格式化该文件。留空再次保存可关闭 Server 酱。Windows 使用 python launch.py 启动后台服务并打开看板，重启电脑后需再次启动。
+在看板的「设置微信推送」中打开 [Server 酱 Turbo](https://sct.ftqq.com/)，扫码绑定并在本机填写 SendKey。保存后新命中的公开帖子和链接将通过该服务推送。密钥明文保存在已忽略的 config.yaml 中，保存会重新格式化该文件。留空再次保存可关闭 Server 酱。Windows 源码版使用 python launch.py 启动后台服务并打开看板，重启电脑后需再次启动。
 
 ```yaml
 interval_minutes: 5
@@ -137,6 +162,7 @@ GET /api/status 和 /api/advice 读取状态与建议。POST 请求须携带 X-P
 
 | POST 路径 | JSON 参数 |
 | --- | --- |
+| /api/login | 默认 {}，仅用户同意下载官方组件时传入 {"download":true} |
 | /api/refresh | {} |
 | /api/calibrate | remaining_pct、reset_at |
 | /api/resume | {} |
@@ -155,3 +181,5 @@ GET /api/status 和 /api/advice 读取状态与建议。POST 请求须携带 X-P
 - [官方重置规则](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)
 
 本项目使用 MIT 许可，各依赖遵循各自许可证。
+
+</details>
