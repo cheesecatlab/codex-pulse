@@ -8,7 +8,10 @@ from pydantic import BaseModel, Field, ValidationError
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT
-if getattr(sys, "frozen", False):
+if sys.platform == "darwin" and getattr(sys, "frozen", False):
+    DATA = Path.home() / "Library" / "Application Support" / "Codex Pulse"
+    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+elif getattr(sys, "frozen", False):
     DATA = Path(os.environ["LOCALAPPDATA"]) / "CodexPulse"
     DATA.mkdir(parents=True, exist_ok=True)
 
