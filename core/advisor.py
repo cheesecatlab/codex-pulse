@@ -1,3 +1,62 @@
+def compact_pct(value):
+    """Keep small positive balances distinct from an exhausted window."""
+    if 0 < value < 1:
+        return "<1%"
+    if 99 < value < 100:
+        return ">99%"
+    return f"{value:.0f}%"
+
+
+def plan_info(plan, windows):
+    """Plan names describe typical allowances, never invent a balance or deadline."""
+    plan = (plan or "").lower().replace("-", "_").replace(" ", "_")
+    labels = {w["label"] for w in windows}
+    if windows and windows[0]["scope"] == "manual":
+        return "手动校准仅展示模拟窗口，恢复自动同步后可查看套餐额度。", ""
+    if windows and windows[0]["scope"] == "budget":
+        return "API 月预算按本地费用估算，不代表订阅余额，不能用重置卡补充。", ""
+    if plan in ("plus", "business_standard"):
+        note = "同一次使用可能同时消耗 5 小时和周额度。两者分别重置，任一耗尽都可能受限。"
+        for name in ("5 小时额度", "7 天额度"):
+            if name not in labels and len(windows) == 1 and "订阅额度" not in labels:
+                return note, name + "未返回，请核对官方用量页"
+        return note, ""
+    if plan == "pro" or plan.startswith("pro_") or plan == "business_premium":
+        return "共享额度通常按周重置。其他共享用量也会影响余额，以账号实际窗口为准。", ""
+    if plan == "go":
+        return "Go 通常按月分配额度，按账号返回的刷新日期规划。", ""
+    if plan in ("business", "team", "enterprise", "edu", "education"):
+        return "工作区席位和计费方式可能不同。共享点数、组织预算及额外限制请向管理员确认。", ""
+    if plan == "free":
+        return "免费账号按实际返回的窗口监控，活动额度与重置机会以官方通知为准。", ""
+    return "按账号实际返回的额度窗口计算，不预设套餐上限。", ""
+
+
+def prioritize(windows, missing):
+    """Pick the first constraint without adding percentages across windows."""
+    def risk(w):
+        a = w["advice"]
+        if a["title"] in ("省流降级模式", "最佳用卡时机"):
+            return 0, a["hours_to_empty"] or 0
+        if a["title"] == "放开用":
+            return 2, w["remaining_pct"]
+        return 1, 0 if a["daily_budget_pct"] is not None else 1
+    windows.sort(key=risk)
+    if not windows:
+        return
+    w = windows[0]
+    rec = w["advice"]
+    if missing and rec["title"] == "放开用":
+        rec.update(title="核对额度", reason=missing + "。", action="确认另一窗口的余量后再安排大任务。")
+    if len(windows) > 1 and rec["title"] == "放开用":
+        rec.update(title="节奏健康", reason="多个窗口分别刷新，短期余量不能结转。",
+                   action="按当前节奏使用，开始长任务前同时核对两个窗口。")
+    if rec["title"] == "最佳用卡时机" and w["label"] == "5 小时额度" and w["hours_to_reset"] <= 1:
+        if not any(risk(x)[0] == 0 for x in windows[1:]):
+            rec.update(title="优先等刷新", reason="5 小时窗口将在一小时内恢复。",
+                       action="能暂停就等自然刷新，保留重置卡。周额度需单独核对。")
+
+
 def burn_rate(rows):
     """样本按时间倒序，遇到补充额度或新周期立即截断。"""
     if not rows:
@@ -17,7 +76,7 @@ def advise(remaining_pct, hours_to_reset, burn_rate_per_hour, available_cards,
            has_recent_reset_notice=False):
     rate = burn_rate_per_hour
     left = None if rate is None else remaining_pct - rate * hours_to_reset
-    eta = remaining_pct / rate if rate else None
+    eta = 0 if remaining_pct == 0 else remaining_pct / rate if rate else None
     daily = remaining_pct * 24 / hours_to_reset if hours_to_reset > 24 else None
     if remaining_pct == 0 or (left is not None and left < 0):
         reason = "额度已经耗尽。" if not remaining_pct else f"预计 {eta:.1f} 小时后耗尽，早于自然刷新。"

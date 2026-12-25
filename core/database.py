@@ -45,6 +45,9 @@ def init(owner="local"):
 
 def save(windows, now, owner):
     with connect() as db:
+        # A second refresh within the same second replaces that batch only.
+        if windows and windows[0][0] != "manual":
+            db.execute("DELETE FROM snapshots WHERE owner=? AND ts=? AND scope!='manual'", (owner, now))
         db.executemany("""INSERT INTO snapshots
             (ts,scope,label,remaining_pct,reset_at,official_cards,owner)
             VALUES (?,?,?,?,?,?,?)""", [(now, *w, owner) for w in windows])
