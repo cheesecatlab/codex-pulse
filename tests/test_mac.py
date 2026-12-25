@@ -18,7 +18,7 @@ def test_mac_budget_and_cards():
 
 def test_mac_stale_and_manual():
     data = sample()
-    data["usage_errors"] = ["订阅暂不可用"]
+    data["stale"] = True
     assert summary(data, 100)[0] == "缓存 75%"
     data["windows"][0]["scope"] = "manual"
     assert summary(data, 100)[0] == "手动 75%"
