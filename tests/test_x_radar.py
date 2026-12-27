@@ -163,3 +163,66 @@ def test_cross_feed_duplicates(tmp_path, monkeypatch):
     assert not x_radar.ingest(rss("Usage reset", 960), "rss", cfg, 1010)
     with pytest.raises(ValueError):
         list(x_radar.parse(raw, "json", cfg.keywords, 9000))
+
+
+@pytest.mark.parametrize("text, expected, preview", [
+    ("Mostly propagated. Second reset landing tomorrow by 4pm PST. Enjoy the holidays.",
+     "额度重置预告 12/27 08:00前（北京时间）", True),
+    ("How about I reset every single day for a few days. Also, merry Christmas Chubby.",
+     "连续重置提议，未确认", False),
+    ("Plus reset got a bit stuck, but done now. Tomorrow there is another one to celebrate the holidays. Lands by 4pm PST.",
+     "Plus 额度已重置 · 下次重置 12/27 08:00前（北京时间）", True),
+    ("Reset landed. We also gave everyone a banked reset.", "额度已重置 · 赠卡公告", False),
+    ("We will give a banked reset tomorrow", "赠卡公告", False),
+    ("No banked reset today", "本次不赠卡", False),
+    ("Maybe we will give a banked reset tomorrow", "提及重置卡，待核实", False),
+    ("Tibo · Usage reset Done", "额度已重置", False),
+    ("Tibo · Usage reset All propagated.", "额度已重置", False),
+    ("Tibo · Bonus reset Banked 1/2", "赠卡公告", False),
+    ("Tibo · Usage reset Back to 100%. What will you do this weekend?", "额度已重置", False),
+    ("Sound on. Making one for my reset button right now.", "", False),
+    ("I will reset my password tomorrow", "", False),
+])
+def test_event_info(text, expected, preview):
+    from datetime import datetime
+    stamp = int(datetime.fromisoformat("2026-12-26T06:49:00+08:00").timestamp())
+    info = x_radar.event_info(text, stamp)
+    assert info["label"] == expected
+    assert info["preview"] is preview
+
+
+def test_wechat_title_and_filter(radar, monkeypatch):
+    radar.apprise_urls = ["mock"]
+    radar.rss_sources = {"Tibo · 公开动态": "test"}
+    monkeypatch.setattr(x_radar, "fetch", lambda url: b"test")
+    monkeypatch.setattr(x_radar, "posts", lambda raw, now: [
+        ("Sound for my reset button", "", now, "ignore"),
+        ("Reset landed. We gave everyone a banked reset.", "", now, "both"),
+    ])
+    mock = MagicMock()
+    monkeypatch.setattr(x_radar.apprise, "Apprise", mock)
+    assert not x_radar.poll(radar)
+    mock.return_value.notify.assert_called_once()
+    sent = mock.return_value.notify.call_args.kwargs
+    assert sent["title"] == "额度已重置 · 赠卡公告 · Tibo · 公开动态"
+    assert "个人实际到账" in sent["body"]
+
+
+def test_combined_notice_in_wechat(radar, monkeypatch):
+    from datetime import datetime
+    now = int(datetime.fromisoformat("2026-12-27T09:21:52+08:00").timestamp())
+    monkeypatch.setattr(x_radar.time, "time", lambda: now)
+    radar.apprise_urls = ["mock"]
+    radar.rss_sources = {"Tibo · 公开动态": "test"}
+    text = ("Plus reset got a bit stuck, but done now. Tomorrow there is another one "
+            "to celebrate the holidays. Lands by 4pm PST.")
+    monkeypatch.setattr(x_radar, "fetch", lambda url: b"sample")
+    monkeypatch.setattr(x_radar, "posts", lambda raw, ts: [(text, "https://x.com/thsottiaux/status/123", ts, "123")])
+    mock = MagicMock()
+    monkeypatch.setattr(x_radar.apprise, "Apprise", mock)
+    assert not x_radar.poll(radar)
+    assert not x_radar.poll(radar)
+    mock.return_value.notify.assert_called_once()
+    message = mock.return_value.notify.call_args.kwargs
+    assert message["title"].startswith("Plus 额度已重置 · 下次重置 12/28 08:00前（北京时间） · 套餐待确认")
+    assert "未宣布赠卡" not in message["title"]

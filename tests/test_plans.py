@@ -144,3 +144,52 @@ def test_tiny_positive_balance_is_not_zero(account):
     assert advisor.compact_pct(0) == "0%"
     assert advisor.compact_pct(99.9) == ">99%"
     assert advisor.compact_pct(100) == "100%"
+
+
+@pytest.mark.parametrize("balance, title", [
+    (41, "放开用"), (40, "正常使用"), (25, "正常使用"),
+    (24, "注意消耗"), (20, "省流降级模式"), (10, "省流降级模式"),
+])
+def test_early_thresholds(balance, title):
+    rec = advisor.advise(balance, 160, 2, 0, True, early_hours=10, applies=True)
+    assert rec["title"] == title
+
+
+@pytest.mark.parametrize("text, fit, expected", [
+    ("Plus reset got a bit stuck, but done now. Tomorrow there is another one to celebrate the holidays. Lands by 4pm PST.",
+     "unknown", "额度充足，可正常使用"),
+    ("Pro reset tomorrow by 4pm PST.", "match", "放开用"),
+    ("Reset for everyone tomorrow by 4pm PST.", "match", "放开用"),
+    ("Plus only reset tomorrow by 4pm PST.", "other", "省流降级模式"),
+    ("Reset for all except Pro tomorrow by 4pm PST.", "other", "省流降级模式"),
+    ("Pro 5-hour reset tomorrow by 4pm PST.", "match", "省流降级模式"),
+    ("Pro reset tomorrow.", "match", "省流降级模式"),
+])
+def test_pro_reset_scope(account, monkeypatch, text, fit, expected):
+    from datetime import datetime
+    now = int(datetime.fromisoformat("2026-12-27T20:00:00+08:00").timestamp())
+    clock = [now]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    monkeypatch.setattr(main.x_radar, "health", lambda cfg, ts: {"radar_state":"online"})
+    main.status.update(plan="pro", last_read_ok=True)
+    for ts, pct in [(now-3600, 94.79), (now, 94)]:
+        database.save([("primary_window", "7 天额度", pct, now+161*3600, 0)], ts, "test")
+    with database.connect() as db:
+        db.execute("INSERT INTO x_events(id,source,title,link,published,notice) VALUES('p','Tibo',?,?,?,1)",
+                   (text, "https://x.com/thsottiaux/status/123", now-36000))
+    d = main.state()
+    assert d["tibo_reset"]["fit"] == fit and d["advice"]["title"] == expected
+    assert d["windows"][0]["reset_at"] == now+161*3600
+    if fit == "unknown":
+        assert "84.5%" in d["advice"]["reason"] and "Pro 待确认" == d["tibo_reset"]["audience"]
+    if d["tibo_reset"]["at"]:
+        clock[0] = now+12*3600
+        database.save([("primary_window", "7 天额度", 84, now+161*3600, 0)], clock[0], "test")
+        after = main.state()
+        assert after["tibo_reset"] is None and after["advice"]["title"] == "省流降级模式"
+
+
+def test_unconfirmed_never_overrides_shortage():
+    for h in (None, -1, 0, 26, 180):
+        assert advisor.advise(94, 161, .79, 0, True, early_hours=h)["title"] == "省流降级模式"
+    assert advisor.advise(10, 161, 1, 0, True, early_hours=12)["title"] == "省流降级模式"
