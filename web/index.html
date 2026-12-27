@@ -114,7 +114,7 @@ function render(d){
  const radarText={online:'暂无重置预告',checking:'正在同步',partial:'部分来源可用，正在自动重试',offline:'连接中断，正在自动重试',disabled:'监控已关闭'}
  const upcoming=preview?(d.radar_state==='online'?'':'缓存 · ')+(preview.at?'预计 '+fmt(preview.at)+preview.suffix+'重置（本地时间）':'有重置预告，具体时间待定'):radarText[d.radar_state]
  $('sources').replaceChildren()
- el($('sources'),'strong','Tibo · '+upcoming)
+ el($('sources'),'strong','Tibo · '+upcoming+(preview?.audience?' · '+preview.audience+(preview.window?' · '+preview.window:''):''))
  if(preview){
   const link=el($('sources'),'a','　查看预告 ↗')
   link.href=preview.link;link.target='_blank';link.rel='noopener noreferrer'
@@ -135,10 +135,10 @@ function render(d){
   const entry=el($('events'),'div','','entry')
   const top=el(entry,'div','','row')
   el(top,'small',item.source+' · '+fmt(item.published))
-  el(top,'strong',item.gift_label,item.gift_label==='赠卡公告'?'tag':item.gift_label.includes('核实')?'warn':'note')
-  if(item.notice)el(entry,'small','重置预告 · 以账号实际刷新为准')
+  el(top,'strong',item.gift_label,item.gift?'tag':item.gift_label.includes('核实')?'warn':'note')
+  if(item.notice)el(entry,'small','以账号实际刷新为准')
   el(entry,'p',item.zh||item.title)
-  if(item.gift_label==='赠卡公告')el(entry,'small','请核对适用套餐和个人到账情况。')
+  if(item.gift)el(entry,'small','请核对适用套餐和个人到账情况。')
   if(item.zh){
    const more=el(entry,'details','','note')
    el(more,'summary','展开英文原文','cursor-pointer')
