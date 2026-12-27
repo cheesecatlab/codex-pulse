@@ -38,6 +38,8 @@ def prioritize(windows, missing):
         a = w["advice"]
         if a["title"] in ("省流降级模式", "最佳用卡时机"):
             return 0, a["hours_to_empty"] or 0
+        if a["title"] == "注意消耗":
+            return 1, -1
         if a["title"] == "放开用":
             return 2, w["remaining_pct"]
         return 1, 0 if a["daily_budget_pct"] is not None else 1
@@ -73,11 +75,25 @@ def burn_rate(rows):
 
 
 def advise(remaining_pct, hours_to_reset, burn_rate_per_hour, available_cards,
-           has_recent_reset_notice=False):
+           has_recent_reset_notice=False, *, early_hours=None, applies=False):
     rate = burn_rate_per_hour
     left = None if rate is None else remaining_pct - rate * hours_to_reset
     eta = 0 if remaining_pct == 0 else remaining_pct / rate if rate else None
     daily = remaining_pct * 24 / hours_to_reset if hours_to_reset > 24 else None
+    if (has_recent_reset_notice and rate is not None and early_hours is not None
+            and 0 < early_hours < hours_to_reset and remaining_pct > 0):
+        projected = remaining_pct - rate * early_hours
+        if projected > 0 and applies:
+            title = "放开用" if projected > 20 else "正常使用" if projected >= 5 else "注意消耗"
+            reason = f"预告覆盖当前套餐，按目前速度，到预告时间预计剩余 {projected:.1f}%。"
+            action = "优先保留关键任务的额度。" if projected < 5 else "可按当前节奏使用，实际重置以账号读数为准。"
+            return dict(title=title, reason=reason, action=action, hours_to_empty=eta, daily_budget_pct=None)
+        if (not applies and early_hours <= 24 and projected > 20 and eta and eta > 24
+                and left is not None and left < 0):
+            return dict(title="额度充足，可正常使用",
+                        reason=f"按当前速度，到预告时间预计剩余 {projected:.1f}%。本次预告未明确覆盖你的套餐。",
+                        action=f"先按平时节奏使用，暂不加量。若未提前重置，预计 {eta:.1f} 小时后耗尽。",
+                        hours_to_empty=eta, daily_budget_pct=daily)
     if remaining_pct == 0 or (left is not None and left < 0):
         reason = "额度已经耗尽。" if not remaining_pct else f"预计 {eta:.1f} 小时后耗尽，早于自然刷新。"
         if available_cards:
@@ -100,6 +116,9 @@ def advise(remaining_pct, hours_to_reset, burn_rate_per_hour, available_cards,
     else:
         title, reason, action = "节奏健康", "消耗速度与刷新周期匹配。", "维持当前节奏即可。"
     if has_recent_reset_notice:
-        reason += " 近期有重置预告，实际刷新前仍按原额度计划。"
+        if applies and early_hours and eta is not None and eta <= early_hours < hours_to_reset:
+            reason = f"预计 {eta:.1f} 小时后耗尽，可能撑不到预告的提前重置。"
+        else:
+            reason += " 预告尚不适用于本次估算，按自然刷新计划。"
     return dict(title=title, reason=reason, action=action, hours_to_empty=eta,
                 daily_budget_pct=daily)
