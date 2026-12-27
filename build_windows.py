@@ -9,8 +9,8 @@ import msilib as m
 from msilib import schema, sequence
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.1.14"
-PRODUCT = "{98726FB0-B3CA-4153-9368-6F9513D22BDB}"
+VERSION = "0.1.15"
+PRODUCT = "{FD1030FF-34C3-41C5-9D3A-7D12ED015120}"
 UPGRADE = "{788D721D-083C-4A7C-A5FB-41BD0E9115F5}"
 
 

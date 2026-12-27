@@ -137,9 +137,11 @@ def state():
                   and (c["expires_at"] or now+1) > now]
         events = [dict(r) for r in db.execute("SELECT * FROM x_events ORDER BY published DESC LIMIT 30")]
         for event in events:
-            event["gift_label"] = x_radar.gift_label(event["title"])
-        upcoming = x_radar.next_reset(events, now) if public["radar_state"] != "disabled" else None
-        notice = bool(upcoming) and public["radar_state"] in ("online", "partial")
+            info = x_radar.event_info(event["title"], event["published"])
+            event.update(gift_label=info["label"] or "相关动态", notice=info["preview"], gift=info["gift"])
+        upcoming = x_radar.next_reset(events, now, public.get("plan")) if public["radar_state"] != "disabled" else None
+        notice = bool(upcoming and upcoming["fit"] != "other" and public["radar_state"] == "online")
+        early = (upcoming["at"] - now) / 3600 if notice and upcoming["at"] else None
         # 校准覆盖自动窗口，超时后自动恢复。自动读数仍在后台更新。
         manual = db.execute("""SELECT * FROM snapshots WHERE scope='manual' AND owner=?
                             ORDER BY id DESC LIMIT 1""", (owner,)).fetchone()
@@ -167,7 +169,11 @@ def state():
                          for c in active)
             count = usable if official is None else official
             budget = w["scope"] == "budget"
-            rec = advisor.advise(pct, hours, rate, 0 if budget else count, notice and not budget and pct > 0)
+            eligible = (notice and not stale and w["scope"] not in ("manual", "budget") and pct > 0
+                        and (not upcoming["window"] or upcoming["window"] == w["label"]))
+            rec = advisor.advise(pct, hours, rate, 0 if budget else count, eligible,
+                                 early_hours=early if eligible else None,
+                                 applies=eligible and upcoming["fit"] == "match")
             if budget:
                 if rec["title"] == "按预算使用":
                     rec["reason"] = f"距本月预算刷新还有 {hours / 24:.1f} 天。"

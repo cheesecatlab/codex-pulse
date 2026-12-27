@@ -303,7 +303,8 @@ class Widget:
             hint = "有预告，具体时间待定"
             if preview["at"]:
                 when = time.strftime("%m/%d %H:%M", time.localtime(preview["at"]))
-                hint = f"预计 {when}{preview['suffix']}重置"
+                hint = f"{when}{preview['suffix']}重置"
+            hint += " · " + preview.get("audience", "套餐待确认")
             if radar != "online":
                 hint = "缓存 · " + hint
         p = self.px
@@ -346,7 +347,7 @@ class Widget:
             label(43, 25, state, 11 if dual else 13, FG, True)
             return
         label(41, 25, "Codex Pulse", 13, FG, True)
-        label(17, 192, "Tibo  ·  "+hint, 12, "#ffdc93" if preview else FG, True)
+        label(17, 192, "Tibo · "+hint, 10 if preview else 12, "#ffdc93" if preview else FG, True)
         if login and not w:
             label(18, 73, "连接你的 Codex", 19, FG, True)
             label(18, 111, login["message"] if login["supported"] else "请先安装官方 Codex CLI")
