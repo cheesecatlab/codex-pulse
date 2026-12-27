@@ -20,10 +20,10 @@ from core import alerts
 def gift_label(text):
     """只判断公告语义，来源标题和个人到账情况分开处理。"""
     body = re.sub(r"^Tibo · (Usage|Bonus) reset\s*", "", text, flags=re.I)
-    if re.search(r"no (?:more |new )?banked|not (?:giving|a banked)|won.t (?:give|add)|不赠送|不发卡", body, re.I):
+    if re.search(r"no (?:more |new )?banked|no (?:more |new )?reset cards?|not (?:giving|a banked)|won.t (?:give|add)|不赠送|不发卡", body, re.I):
         return "未宣布赠卡"
-    if re.search(r"banked resets?|reset bank|reset into your bank|\bbanked [12]/2|重置卡", body, re.I):
-        if re.search(r"give|giving|grant|credit|added|online|activated|land|for you|banked [12]/2|getting|赠送|发放", body, re.I) and not re.search(r"\?|如何|how to", body, re.I):
+    if re.search(r"banked resets?|reset cards?|reset bank|reset into your bank|\bbanked [12]/2|重置卡", body, re.I):
+        if re.search(r"give|giving|gave|grant|offer|credit|added|online|activated|land|for you|banked [12]/2|getting|赠送|发放", body, re.I) and not re.search(r"\?|如何|how to", body, re.I):
             return "赠卡公告"
         return "提及重置卡，待核实"
     if text.startswith("Tibo · Bonus reset"):
@@ -59,13 +59,19 @@ def translate_pending(limit=8):
         db.executemany("UPDATE x_events SET zh=? WHERE id=?",
                        [(zh, r["id"]) for r, zh in zip(rows, results) if zh])
 
-PREVIEW = re.compile(r"will|going to|tomorrow|soon|tonight|upcoming|next |later today|lands? by|landing|即将|将于|明天|今晚|稍后", re.I)
+PREVIEW = re.compile(r"\b(?:will|going to|tomorrow|soon|tonight|upcoming|next|later today|lands? by|landing)\b|即将|将于|明天|今晚|稍后", re.I)
 RESET = re.compile(r"reset|refresh|重置|刷新", re.I)
-EXCLUDE = re.compile(r"banked|credit|won.t|not |no reset|already|back to 100%|reset (landed|is done)|重置卡|不会|已重置", re.I)
+CARD = re.compile(r"banked resets?|reset cards?|reset bank|reset into your bank|重置卡", re.I)
+TENTATIVE = re.compile(r"\b(how about|might|maybe|could|thinking of|considering|should we|what if)\b|考虑|或许|可能|提议", re.I)
+NEGATIVE = re.compile(r"\b(no (?:more |new )?resets?|won['’]t reset|not resetting|cancelled|canceled)\b|不会重置|取消重置|不重置", re.I)
+DONE = re.compile(r"back to 100%|resets? (?:has |is )?(?:landed|done|completed)|(?:already|been|just) reset|done now|all done|已(?:完成)?重置|重置完成", re.I)
+BEIJING = timezone(timedelta(hours=8))
 
 
 def reset_time(text, published):
     """相对时间以发帖时间为准，只转换明确的时区或时长。"""
+    if not published or published < 0:
+        return None, ""
     relative = re.search(r"\b(in|within|over) (?:the )?(next )?(\d{1,3}|an?|one) (hours?|minutes?)\b", text, re.I)
     if relative:
         amount = int(relative[3]) if relative[3].isdigit() else 1
@@ -90,7 +96,112 @@ def reset_time(text, published):
     return int(at.timestamp()), suffix
 
 
-def next_reset(events, now):
+PLANS = {"plus": "Plus", "pro": "Pro", "free": "Free", "go": "Go",
+         "business": "Business", "enterprise": "Enterprise", "edu": "Edu", "team": "Team"}
+PLAN_NAME = re.compile(r"\b(?:(?i:Plus|Pro|Business|Enterprise|Edu)|Free|Go|Team)\b")
+
+
+def reset_scope(text):
+    """Only attribute a future reset to plans named in its own announcement."""
+    text = re.sub(r"https?://\S+", "", text)
+    names = list(dict.fromkeys(m.lower() for m in PLAN_NAME.findall(text)))
+    excluded = re.search(r"\b(?:except|excluding|not(?: for)?|but not)\s+(Plus|Pro|Free|Go|Business|Enterprise|Edu|Team)\b", text, re.I)
+    if excluded:
+        return "!" + excluded[1].lower()
+    if re.search(r"\b(?:except|excluding|only for|not for)\b", text, re.I) and not names:
+        return ""
+    if names:
+        return ",".join(names)
+    if re.search(r"\b(?:everyone|all (?:codex )?(?:users|accounts|plans|tiers|subscribers))\b|所有用户|全套餐", text, re.I):
+        return "*"
+    return ""
+
+
+def applicability(scope, plan):
+    name = (plan or "").lower().split("_")[0]
+    label = PLANS.get(name, "套餐")
+    if not scope or name not in PLANS:
+        return "unknown", label + " 待确认"
+    if scope.startswith("!"):
+        if name != scope[1:]:
+            return "unknown", label + " 待确认"
+        return "other", "不含 " + label
+    if scope == "*" or name in scope.split(","):
+        return "match", "全套餐" if scope == "*" else "含 " + label
+    return "other", "仅提及 " + "/".join(PLANS[n] for n in scope.split(","))
+
+
+def event_info(text, published):
+    """同一条动态可同时包含本次结果、下次预告和赠卡消息。"""
+    body = re.sub(r"^Tibo · (Usage|Bonus) reset\s*", "", text, flags=re.I)
+    body = re.sub(r"https?://\S+", "", body).strip()
+    gift = gift_label(text)
+    quota = CARD.sub("", body)
+    quota = re.sub(r"reset (?:(?:my|your|the|a) )?(?:button|password|settings|device|router)|password reset|重置按钮|重置密码", "", quota, flags=re.I)
+    reset = bool(RESET.search(quota))
+    usage = text.startswith("Tibo · Usage reset")
+    done = bool((usage and re.search(r"\bdone\b|all propagated|and reset\.", quota, re.I))
+                or (DONE.search(quota) and (reset or usage or re.search(r"back to 100%", quota, re.I))))
+    cancelled = bool(reset and NEGATIVE.search(quota))
+    delayed = bool(reset and re.search(r"not (?:yet )?done|hasn['’]t|didn['’]t reset", quota, re.I))
+    tentative = bool(TENTATIVE.search(body) or ("?" in body or "？" in body) and not done)
+    past, future = "", quota
+    if done:
+        # “Plus ... done now. Tomorrow there is another one” leaves tomorrow's scope open.
+        parts = re.split(r"[.!。！;；]\s*|,\s*(?:and |but )?(?=tomorrow|next reset)", quota)
+        for i, part in enumerate(parts):
+            if DONE.search(part) or re.search(r"\bdone\b|all propagated", part, re.I):
+                past, future = " ".join(parts[:i+1]), " ".join(parts[i+1:])
+                break
+    at, suffix = reset_time(future, published) if reset else (None, "")
+    preview = bool(reset and not tentative and not cancelled and not delayed and (PREVIEW.search(future) or at)
+                   and (not done or re.search(r"tomorrow|another|again|next reset|明天|再次", future, re.I)))
+    scope = reset_scope(future) if preview else ""
+    window = ""
+    if preview:
+        short = re.search(r"\b(?:5|five)[ -]?hours?\b|5\s*小时", future, re.I)
+        week = re.search(r"\b(?:weekly|7[ -]?days?)\b|周额度|7\s*天", future, re.I)
+        if bool(short) != bool(week):
+            window = "5 小时额度" if short else "7 天额度"
+    labels = []
+    if cancelled:
+        labels.append("暂无重置计划")
+    elif delayed:
+        labels.append("重置尚未完成")
+    elif tentative and reset:
+        daily = re.search(r"every (?:single )?day|daily|每天|连续", quota, re.I)
+        labels.append("连续重置提议，未确认" if daily else "重置讨论，未确认")
+    else:
+        if done:
+            names = "/".join(dict.fromkeys(PLAN_NAME.findall(past or quota)))
+            labels.append((names + " " if names else "") + "额度已重置")
+        if preview:
+            title = "下次重置" if done else "额度重置预告"
+            if window:
+                title = window + ("下次重置" if done else "重置预告")
+            if scope == "*":
+                title = "全套餐" + title
+            elif scope.startswith("!"):
+                title += "（不含 " + PLANS[scope[1:]] + "）"
+            elif scope:
+                title = "/".join(PLANS[n] for n in scope.split(",")) + " " + title
+            if not at and re.search(r"tomorrow|明天", future, re.I):
+                title += "（原帖称明天）"
+            if at:
+                title += " " + datetime.fromtimestamp(at, BEIJING).strftime("%m/%d %H:%M") + suffix + "（北京时间）"
+            labels.append(title)
+    if (gift == "赠卡公告" and not tentative) or (
+            text.startswith("Tibo · Bonus reset") and re.search(r"confirmed landed", body, re.I)):
+        labels.append("赠卡公告")
+    elif gift != "未宣布赠卡":
+        labels.append("提及重置卡，待核实")
+    elif re.search(r"no (?:more |new )?(?:banked|reset cards?)|not giving|不赠送|不发卡", body, re.I):
+        labels.append("本次不赠卡")
+    return dict(label=" · ".join(labels), scope=scope, window=window, preview=preview, stop=done or cancelled or delayed,
+                at=at, suffix=suffix, gift="赠卡公告" in labels)
+
+
+def next_reset(events, now, plan=None):
     """从新到旧检查预告，遇到已完成的重置就停止回溯。"""
     for event in events:
         if not re.match(r"https://x\.com/thsottiaux/status/\d+", event["link"] or ""):
@@ -98,15 +209,14 @@ def next_reset(events, now):
         ts = event["published"]
         if not now - 48 * 3600 <= ts <= now:
             continue
-        text = re.sub(r"^Tibo · (Usage|Bonus) reset\s*", "", event["title"])
-        if re.search(r"banked|reset bank|reset button|credit|重置卡", text, re.I):
-            continue
-        at, suffix = reset_time(text, ts)
-        if RESET.search(text) and (PREVIEW.search(text) or at) and not EXCLUDE.search(text) and "?" not in text:
-            if at and at <= now:
+        info = event_info(event["title"], ts)
+        if info["preview"]:
+            if info["at"] and info["at"] <= now:
                 return None
-            return dict(at=at, suffix=suffix, link=event["link"], published=ts)
-        if re.search(r"back to 100%|reset (landed|is done|completed)|have been reset|no reset|cancelled", text, re.I):
+            fit, audience = applicability(info["scope"], plan)
+            return dict(at=info["at"], suffix=info["suffix"], link=event["link"], published=ts,
+                        fit=fit, audience=audience, window=info["window"])
+        if info["stop"]:
             return None
     return None
 
@@ -159,8 +269,7 @@ def parse(raw, source, keywords, now):
         post = re.search(r"/status/(\d+)", link)
         key = post[1] if post else guid or link or text
         uid = hashlib.sha256(key.encode()).hexdigest()
-        notice = bool(RESET.search(text) and PREVIEW.search(text) and not EXCLUDE.search(text)
-                      and "?" not in text and "？" not in text)
+        notice = event_info(text, published)["preview"]
         yield uid, source, text[:3000], link, published, int(notice)
     if not usable:
         raise ValueError("empty")
@@ -172,9 +281,15 @@ def ingest(raw, source, cfg, now):
         for row in parse(raw, source, cfg.keywords, now):
             if db.execute("INSERT OR IGNORE INTO x_events(id,source,title,link,published,notice) VALUES(?,?,?,?,?,?)", row).rowcount:
                 if not row[4] or row[4] >= now - 48 * 3600:
+                    info = event_info(row[2], row[4])
+                    if not info["label"] and (source.startswith("Tibo") or "x.com/thsottiaux/status/" in row[3]):
+                        continue
+                    title = info["label"] or "订阅动态"
+                    if info["preview"] and not info["scope"]:
+                        title += " · 套餐待确认"
                     new.append(row)
                     for url in getattr(cfg, "apprise_urls", ()):
-                        alerts.enqueue(db, url, "post", row[0], source + " · " + gift_label(row[2]),
+                        alerts.enqueue(db, url, "post", row[0], title + " · " + source,
                                        row[2] + "\n" + row[3], now, (row[4] or now) + 48*3600)
     return new
 
@@ -287,11 +402,12 @@ def poll(cfg, force=True, owner=None):
         with connect() as db:
             for uid, source, text, link, published, _ in fresh:
                 zh = db.execute("SELECT zh FROM x_events WHERE id=?", (uid,)).fetchone()[0]
-                upcoming = next_reset([dict(link=link, title=text, published=published)], int(time.time()))
+                info = event_info(text, published)
                 body = zh or text
-                if upcoming and upcoming["at"]:
-                    local = datetime.fromtimestamp(upcoming["at"]).strftime("%m/%d %H:%M")
-                    body = f"Tibo 重置预告（电脑本地时间）{local}{upcoming['suffix']}\n" + body
+                if info["gift"]:
+                    body = "赠卡公告，请核对适用套餐和个人实际到账情况。\n" + body
+                if info["preview"] and info["at"]:
+                    body = info["label"] + "\n" + body
                 for url in cfg.apprise_urls:
                     key = alerts.message_id(url, None, "post", uid)
                     db.execute("UPDATE notifications SET body=? WHERE id=?", (body + "\n" + link, key))
