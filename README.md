@@ -2,15 +2,19 @@
 
 **简体中文** · [English](README.en.md)
 
-# Codex Pulse · Windows 与 macOS（测试版）桌面额度监控
+# Codex Pulse · 桌面额度助手
 
-还剩 75% 周额度，5 天后重置。今天能用多少？浮窗会帮你算好，**未来 24 小时建议用 15 个百分点**。如果消耗加快，看板会提醒你是否需要留额度或用重置卡。
+在桌面浮窗里看 **Codex 剩余额度、重置倒计时和可用重置卡张数**。今天能用多少？浮窗会给出未来 24 小时的用量建议。例如周额度还剩 75%，5 天后刷新，建议用 15 个百分点。
 
-**[↓ 下载 Windows x64 安装包](https://github.com/cheesecatlab/codex-pulse/releases/latest)** · [操作演示](docs/assets/demo.gif) · [反馈问题](https://github.com/cheesecatlab/codex-pulse/issues) · [MIT](LICENSE)
+自动监测 **Tibo 的重置预告、重置结果和赠卡公告**，通过 Server 酱绑定微信后，重要消息会推送到手机。还可以开启额度不足和恢复提醒，在看板登记重置卡到期时间后，可开启提前 24 小时提醒。
+
+支持 Windows 和 macOS（测试版）。
+
+**[↓ 下载 Windows x64 安装包](https://github.com/cheesecatlab/codex-pulse/releases/latest)** · [功能演示](docs/assets/demo.gif) · [反馈问题](https://github.com/cheesecatlab/codex-pulse/issues) · [MIT](LICENSE)
+
+![小熊浮窗的额度与用量建议、Tibo 重置预告、重置卡到期时间和微信提醒设置，均为示例数据](docs/assets/demo.gif)
 
 ⭐ 想把这个工具收藏起来？点仓库右上角的 **Star**，以后就能在 GitHub 的 Stars 里找到它。
-
-![收起浮窗、展开并打开看板，使用示例数据](docs/assets/demo.gif)
 
 ## 第一次用，只需三步
 

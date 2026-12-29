@@ -2,15 +2,17 @@
 
 [简体中文](README.md) · **English**
 
-# Codex Pulse · Codex usage monitor for Windows and macOS (beta)
+# Codex Pulse · Desktop quota monitor
 
-With 75% left and five days until reset, how much can you use today? The widget suggests **15 percentage points over the next 24 hours**. If your pace picks up, the dashboard tells you when to save quota or use a reset card.
+See **remaining Codex quota, time until reset and available reset cards** in a desktop widget for Windows and macOS (beta). The widget suggests how much to use over the next 24 hours. With 75% left and five days to go, that’s 15 percentage points.
+
+Codex Pulse tracks **Tibo’s reset forecasts, reset confirmations and card announcements**. Connect WeChat via ServerChan to receive updates. You can also enable low quota and recovery alerts, or record a card’s expiry in the dashboard for a reminder 24 hours in advance.
 
 **[↓ Download for Windows x64](https://github.com/cheesecatlab/codex-pulse/releases/latest)** · [See it in action](docs/assets/demo.gif) · [Report an issue](https://github.com/cheesecatlab/codex-pulse/issues) · [MIT](LICENSE)
 
-⭐ Click **Star** at the top of the repository to save Codex Pulse to your GitHub Stars.
+![Desktop quota and usage advice, Tibo alerts, card expiry and WeChat settings with sample data](docs/assets/demo.gif)
 
-![Collapse, expand and open the dashboard using sample data](docs/assets/demo.gif)
+⭐ Click **Star** at the top of the repository to save Codex Pulse to your GitHub Stars.
 
 ## Windows quick start
 
